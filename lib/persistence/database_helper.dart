@@ -40,7 +40,7 @@ class DatabaseHelper {
     _database = await factory.openDatabase(
       dbPath,
       options: OpenDatabaseOptions(
-        version: 5,
+        version: 6,
         onConfigure: (db) async {
           await db.execute('PRAGMA foreign_keys = ON');
         },
@@ -65,6 +65,7 @@ class DatabaseHelper {
         platform TEXT NOT NULL,
         repository_status TEXT NOT NULL,
         compress_blobs INTEGER NOT NULL DEFAULT 1,
+        tags TEXT NOT NULL DEFAULT '[]',
         last_snapshot_at TEXT,
         created_at TEXT NOT NULL
       )
@@ -236,6 +237,14 @@ class DatabaseHelper {
         'games',
         'compress_blobs',
         'INTEGER NOT NULL DEFAULT 0',
+      );
+    }
+    if (oldVersion < 6) {
+      await _tryAddColumn(
+        db,
+        'games',
+        'tags',
+        "TEXT NOT NULL DEFAULT '[]'",
       );
     }
   }

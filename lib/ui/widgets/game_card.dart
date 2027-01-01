@@ -88,6 +88,24 @@ class GameCard extends StatelessWidget {
                       fontSize: 14,
                     ),
                   ),
+                  if (game.tags.isNotEmpty) ...[
+                    const SizedBox(height: 3),
+                    Wrap(
+                      spacing: 4,
+                      runSpacing: 2,
+                      children: game.tags
+                          .take(2)
+                          .map((t) => Text(
+                                '#$t',
+                                style: const TextStyle(
+                                  fontSize: 10,
+                                  color: AppTheme.accentSecondary,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ))
+                          .toList(),
+                    ),
+                  ],
                   const SizedBox(height: 4),
                   Row(
                     children: [

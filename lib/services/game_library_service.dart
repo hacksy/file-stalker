@@ -199,6 +199,19 @@ class GameLibraryService {
     return GamePlatform.other;
   }
 
+  /// Replaces the tags list on [game] (normalized lowercase, trimmed, sorted).
+  Future<Game> updateGameTags(Game game, List<String> tags) async {
+    final clean = tags
+        .map((t) => t.trim().toLowerCase())
+        .where((t) => t.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+    final updated = game.copyWith(tags: clean);
+    await _gameDao.updateGame(updated);
+    return updated;
+  }
+
   /// Migrates an existing non-Steam/manual game entry to Steam by linking it
   /// to [steamAppId], updating `provider` to `GameProviderType.steam`, setting
   /// `viewerKey` to `steam:<appId>`, and optionally downloading Steam cover art.

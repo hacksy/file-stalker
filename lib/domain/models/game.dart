@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 /// Where a game entry originates from.
 ///
 /// Providers are strictly discovery/metadata sources and must never
@@ -77,6 +79,7 @@ class Game {
   final GamePlatform platform;
   final RepositoryStatus repositoryStatus;
   final bool compressBlobs;
+  final List<String> tags;
   final DateTime? lastSnapshotAt;
   final DateTime createdAt;
 
@@ -92,6 +95,7 @@ class Game {
     this.platform = GamePlatform.windows,
     this.repositoryStatus = RepositoryStatus.none,
     this.compressBlobs = true,
+    this.tags = const [],
     this.lastSnapshotAt,
     required this.createdAt,
   });
@@ -112,6 +116,7 @@ class Game {
     GamePlatform? platform,
     RepositoryStatus? repositoryStatus,
     bool? compressBlobs,
+    List<String>? tags,
     DateTime? lastSnapshotAt,
     bool clearLastSnapshotAt = false,
     DateTime? createdAt,
@@ -130,6 +135,7 @@ class Game {
       platform: platform ?? this.platform,
       repositoryStatus: repositoryStatus ?? this.repositoryStatus,
       compressBlobs: compressBlobs ?? this.compressBlobs,
+      tags: tags ?? this.tags,
       lastSnapshotAt:
           clearLastSnapshotAt ? null : (lastSnapshotAt ?? this.lastSnapshotAt),
       createdAt: createdAt ?? this.createdAt,
@@ -148,26 +154,38 @@ class Game {
         'platform': platform.id,
         'repository_status': repositoryStatus.id,
         'compress_blobs': compressBlobs ? 1 : 0,
+        'tags': jsonEncode(tags),
         'last_snapshot_at': lastSnapshotAt?.toUtc().toIso8601String(),
         'created_at': createdAt.toUtc().toIso8601String(),
       };
 
-  factory Game.fromMap(Map<String, dynamic> map) => Game(
-        id: map['id'] as String,
-        name: map['name'] as String,
-        coverImagePath: map['cover_image_path'] as String?,
-        provider: GameProviderType.fromId(map['provider'] as String),
-        providerId: map['provider_id'] as String,
-        viewerKey: map['viewer_key'] as String?,
-        installDir: map['install_dir'] as String?,
-        executablePath: map['executable_path'] as String?,
-        platform: GamePlatform.fromId(map['platform'] as String),
-        repositoryStatus:
-            RepositoryStatus.fromId(map['repository_status'] as String),
-        compressBlobs: ((map['compress_blobs'] as int?) ?? 1) == 1,
-        lastSnapshotAt: map['last_snapshot_at'] != null
-            ? DateTime.parse(map['last_snapshot_at'] as String).toUtc()
-            : null,
-        createdAt: DateTime.parse(map['created_at'] as String).toUtc(),
-      );
+  factory Game.fromMap(Map<String, dynamic> map) {
+    List<String> parsedTags = const [];
+    final rawTags = map['tags'] as String?;
+    if (rawTags != null && rawTags.isNotEmpty) {
+      final decoded = jsonDecode(rawTags);
+      if (decoded is List) {
+        parsedTags = decoded.map((e) => e.toString()).toList();
+      }
+    }
+    return Game(
+      id: map['id'] as String,
+      name: map['name'] as String,
+      coverImagePath: map['cover_image_path'] as String?,
+      provider: GameProviderType.fromId(map['provider'] as String),
+      providerId: map['provider_id'] as String,
+      viewerKey: map['viewer_key'] as String?,
+      installDir: map['install_dir'] as String?,
+      executablePath: map['executable_path'] as String?,
+      platform: GamePlatform.fromId(map['platform'] as String),
+      repositoryStatus:
+          RepositoryStatus.fromId(map['repository_status'] as String),
+      compressBlobs: ((map['compress_blobs'] as int?) ?? 1) == 1,
+      tags: parsedTags,
+      lastSnapshotAt: map['last_snapshot_at'] != null
+          ? DateTime.parse(map['last_snapshot_at'] as String).toUtc()
+          : null,
+      createdAt: DateTime.parse(map['created_at'] as String).toUtc(),
+    );
+  }
 }

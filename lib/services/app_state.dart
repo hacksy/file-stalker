@@ -28,6 +28,7 @@ import 'game_library_service.dart';
 import 'lua_viewer_service.dart';
 import 'pattern_matcher.dart';
 import 'previewer_plugin_registry.dart';
+import 'save_database_importer_service.dart';
 import 'steam_discovery_service.dart';
 import 'version_engine.dart';
 import 'web_export_service.dart';
@@ -48,6 +49,7 @@ class AppState extends ChangeNotifier {
   late final DartViewerRegistry dartViewerRegistry;
   late final PreviewerPluginRegistry previewerPluginRegistry;
   late final WebExportService webExportService;
+  late final SaveDatabaseImporterService saveDatabaseImporter;
 
   StreamSubscription<TrackerEvent>? _trackerSub;
 
@@ -128,6 +130,12 @@ class AppState extends ChangeNotifier {
     webExportService = WebExportService(
       layout: layout,
       pluginRegistry: previewerPluginRegistry,
+    );
+    saveDatabaseImporter = SaveDatabaseImporterService(
+      gameDao: gameDao,
+      repoDao: repoDao,
+      layout: layout,
+      versionEngine: versionEngine,
     );
 
     await repoDao.seedBuiltInGamePatterns();
@@ -294,6 +302,49 @@ class AppState extends ChangeNotifier {
     await libraryService.updateCoverImage(game, sourceImagePath);
     await reloadGames();
     notifyListeners();
+  }
+
+  Future<Game?> updateSelectedGameTags(List<String> tags) async {
+    final game = selectedGame;
+    if (game == null) return null;
+    final updated = await libraryService.updateGameTags(game, tags);
+    await reloadGames();
+    notifyListeners();
+    return updated;
+  }
+
+  Future<List<DiscoveredDatabaseGame>> scanSaveDatabase(String rootPath) {
+    return saveDatabaseImporter.scanRoot(rootPath);
+  }
+
+  Future<DatabaseImportResult> importSaveDatabase(
+    List<DiscoveredDatabaseGame> entries, {
+    DatabaseImportOptions options = const DatabaseImportOptions(),
+  }) async {
+    isBusy = true;
+    notifyListeners();
+    try {
+      final res = await saveDatabaseImporter.importGames(
+        entries,
+        options: options,
+      );
+      await reloadGames();
+      // Keep imported archive repositories paused from auto-tracking.
+      for (final repo in await repoDao.getAllRepositories()) {
+        final tracked = await repoDao.getTrackedFiles(repo.id);
+        final targets = await repoDao.getTrackingTargets(repo.id);
+        if (tracked.isEmpty && targets.isEmpty) {
+          fileTracker.setRepositoryPaused(repo.id, true);
+        }
+      }
+      if (selectedGame == null && games.isNotEmpty) {
+        await selectGame(games.first);
+      }
+      return res;
+    } finally {
+      isBusy = false;
+      notifyListeners();
+    }
   }
 
   Future<Game?> migrateSelectedGameToSteam({

@@ -210,6 +210,81 @@ class GameDetailsScreen extends StatelessWidget {
                               _InfoRow('Game Reference', repo.gameReference),
                               _InfoRow('Active Branch', repo.currentBranch),
                             ],
+                            const SizedBox(height: 8),
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                SizedBox(
+                                  width: 140,
+                                  child: Text(
+                                    'Tags',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: Colors.grey.shade400,
+                                    ),
+                                  ),
+                                ),
+                                Expanded(
+                                  child: Wrap(
+                                    spacing: 6,
+                                    runSpacing: 4,
+                                    crossAxisAlignment: WrapCrossAlignment.center,
+                                    children: [
+                                      for (final tag in game.tags)
+                                        Chip(
+                                          label: Text(
+                                            '#$tag',
+                                            style: const TextStyle(fontSize: 11),
+                                          ),
+                                          visualDensity: VisualDensity.compact,
+                                          padding: EdgeInsets.zero,
+                                        ),
+                                      TextButton.icon(
+                                        icon: const Icon(Icons.label_outline, size: 14),
+                                        label: const Text('Edit Tags'),
+                                        onPressed: () async {
+                                          final ctrl = TextEditingController(
+                                            text: game.tags.join(', '),
+                                          );
+                                          final saved = await showDialog<bool>(
+                                            context: context,
+                                            builder: (ctx) => AlertDialog(
+                                              title: Text('Edit Tags — ${game.name}'),
+                                              content: TextField(
+                                                controller: ctrl,
+                                                decoration: const InputDecoration(
+                                                  labelText: 'Tags (comma-separated)',
+                                                  hintText: 'rpg, snes, backlog, favorite',
+                                                ),
+                                              ),
+                                              actions: [
+                                                TextButton(
+                                                  onPressed: () => Navigator.pop(ctx, false),
+                                                  child: const Text('Cancel'),
+                                                ),
+                                                FilledButton(
+                                                  onPressed: () => Navigator.pop(ctx, true),
+                                                  child: const Text('Save Tags'),
+                                                ),
+                                              ],
+                                            ),
+                                          );
+                                          if (saved == true) {
+                                            await appState.updateSelectedGameTags(
+                                              ctrl.text
+                                                  .split(',')
+                                                  .map((e) => e.trim())
+                                                  .where((e) => e.isNotEmpty)
+                                                  .toList(),
+                                            );
+                                          }
+                                        },
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
                           ],
                         ),
                       ),
