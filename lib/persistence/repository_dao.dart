@@ -2,9 +2,12 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../domain/models/annotation.dart';
 import '../domain/models/branch.dart';
+import '../domain/models/game_pattern.dart';
 import '../domain/models/repository.dart';
 import '../domain/models/snapshot.dart';
 import '../domain/models/tracked_file.dart';
+import '../domain/models/tracking_target.dart';
+import '../domain/models/trigger_rule.dart';
 import 'database_helper.dart';
 
 /// Data Access Object for repositories, tracked files, snapshots,
@@ -217,5 +220,194 @@ class RepositoryDao {
       orderBy: 'created_at ASC',
     );
     return rows.map(Branch.fromMap).toList();
+  }
+
+  Future<void> deleteBranch(String repositoryId, String name) async {
+    final db = await _dbHelper.database;
+    await db.delete(
+      'branches',
+      where: 'repository_id = ? AND name = ?',
+      whereArgs: [repositoryId, name],
+    );
+  }
+
+  // --- Snapshot Editing & Pruning ---
+
+  Future<void> updateSnapshotMessage(String snapshotId, String? message) async {
+    final db = await _dbHelper.database;
+    await db.update(
+      'snapshots',
+      {'message': message},
+      where: 'id = ?',
+      whereArgs: [snapshotId],
+    );
+  }
+
+  /// Atomically reparents all children of [snapshotId] to [newParentId],
+  /// moves any non-deleted branch heads pointing to [snapshotId] to
+  /// [newParentId] (if provided), and deletes [snapshotId] (cascading to
+  /// `snapshot_files` and `annotations`).
+  ///
+  /// Returns the number of child snapshots that were reparented.
+  Future<int> deleteSnapshotAndReparent({
+    required String repositoryId,
+    required String snapshotId,
+    required String? newParentId,
+  }) async {
+    final db = await _dbHelper.database;
+    return db.transaction((txn) async {
+      final reparented = await txn.update(
+        'snapshots',
+        {'parent_id': newParentId},
+        where: 'repository_id = ? AND parent_id = ?',
+        whereArgs: [repositoryId, snapshotId],
+      );
+
+      if (newParentId != null) {
+        await txn.update(
+          'branches',
+          {'head_snapshot_id': newParentId},
+          where: 'repository_id = ? AND head_snapshot_id = ?',
+          whereArgs: [repositoryId, snapshotId],
+        );
+      }
+
+      await txn.delete(
+        'snapshots',
+        where: 'repository_id = ? AND id = ?',
+        whereArgs: [repositoryId, snapshotId],
+      );
+
+      return reparented;
+    });
+  }
+
+  /// Returns the set of all SHA-256 object hashes still referenced by any
+  /// snapshot in [repositoryId].
+  Future<Set<String>> getReferencedObjectHashes(String repositoryId) async {
+    final db = await _dbHelper.database;
+    final rows = await db.rawQuery('''
+      SELECT DISTINCT sf.sha256_hash
+      FROM snapshot_files sf
+      INNER JOIN snapshots s ON s.id = sf.snapshot_id
+      WHERE s.repository_id = ?
+    ''', [repositoryId]);
+    return rows.map((r) => (r['sha256_hash'] as String).toLowerCase()).toSet();
+  }
+
+  // --- Tracking Targets (Files, Recursive Folders & Exclusions) ---
+
+  Future<void> upsertTrackingTarget(TrackingTarget target) async {
+    final db = await _dbHelper.database;
+    await db.insert(
+      'tracking_targets',
+      target.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> deleteTrackingTarget(String targetId) async {
+    final db = await _dbHelper.database;
+    await db.delete(
+      'tracking_targets',
+      where: 'id = ?',
+      whereArgs: [targetId],
+    );
+  }
+
+  Future<TrackingTarget?> getTrackingTargetById(String targetId) async {
+    final db = await _dbHelper.database;
+    final rows = await db.query(
+      'tracking_targets',
+      where: 'id = ?',
+      whereArgs: [targetId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return TrackingTarget.fromMap(rows.first);
+  }
+
+  Future<List<TrackingTarget>> getTrackingTargets(String repositoryId) async {
+    final db = await _dbHelper.database;
+    final rows = await db.query(
+      'tracking_targets',
+      where: 'repository_id = ?',
+      whereArgs: [repositoryId],
+      orderBy: 'created_at ASC',
+    );
+    return rows.map(TrackingTarget.fromMap).toList();
+  }
+
+  // --- Trigger Rules ---
+
+  Future<void> upsertTriggerRule(TriggerRule rule) async {
+    final db = await _dbHelper.database;
+    await db.insert(
+      'trigger_rules',
+      rule.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> deleteTriggerRule(String ruleId) async {
+    final db = await _dbHelper.database;
+    await db.delete(
+      'trigger_rules',
+      where: 'id = ?',
+      whereArgs: [ruleId],
+    );
+  }
+
+  Future<List<TriggerRule>> getTriggerRules({String? repositoryId}) async {
+    final db = await _dbHelper.database;
+    final rows = repositoryId == null
+        ? await db.query('trigger_rules', where: 'repository_id IS NULL')
+        : await db.query(
+            'trigger_rules',
+            where: 'repository_id = ? OR repository_id IS NULL',
+            whereArgs: [repositoryId],
+          );
+    return rows.map(TriggerRule.fromMap).toList();
+  }
+
+  // --- Game Pattern Definitions ---
+
+  Future<void> upsertGamePattern(GamePatternDefinition pattern) async {
+    final db = await _dbHelper.database;
+    await db.insert(
+      'game_patterns',
+      pattern.toMap(),
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  Future<void> deleteGamePattern(String patternId) async {
+    final db = await _dbHelper.database;
+    await db.delete(
+      'game_patterns',
+      where: 'id = ?',
+      whereArgs: [patternId],
+    );
+  }
+
+  Future<List<GamePatternDefinition>> getAllGamePatterns() async {
+    final db = await _dbHelper.database;
+    final rows = await db.query(
+      'game_patterns',
+      orderBy: 'game_name COLLATE NOCASE ASC',
+    );
+    return rows.map(GamePatternDefinition.fromMap).toList();
+  }
+
+  /// Ensures built-in seed patterns exist without overwriting user edits.
+  Future<void> seedBuiltInGamePatterns() async {
+    final db = await _dbHelper.database;
+    for (final pattern in GamePatternDefinition.builtInPatterns) {
+      await db.insert(
+        'game_patterns',
+        pattern.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+    }
   }
 }

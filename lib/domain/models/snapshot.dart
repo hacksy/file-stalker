@@ -70,17 +70,21 @@ class Snapshot {
   });
 
   Snapshot copyWith({
+    String? parentId,
+    bool clearParentId = false,
+    String? message,
+    bool clearMessage = false,
     List<SnapshotFileEntry>? fileTree,
     SnapshotAnnotation? annotation,
   }) {
     return Snapshot(
       id: id,
       repositoryId: repositoryId,
-      parentId: parentId,
+      parentId: clearParentId ? null : (parentId ?? this.parentId),
       timestamp: timestamp,
       branch: branch,
       author: author,
-      message: message,
+      message: clearMessage ? null : (message ?? this.message),
       isOrigin: isOrigin,
       fileTree: fileTree ?? this.fileTree,
       annotation: annotation ?? this.annotation,

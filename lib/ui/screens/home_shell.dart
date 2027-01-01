@@ -4,6 +4,7 @@ import '../../services/app_state.dart';
 import '../theme/app_theme.dart';
 import 'history_screen.dart';
 import 'library_screen.dart';
+import 'patterns_screen.dart';
 import 'settings_screen.dart';
 import 'tracking_screen.dart';
 
@@ -34,11 +35,17 @@ class _HomeShellState extends State<HomeShell> {
           LibraryScreen(appState: widget.appState),
           HistoryScreen(appState: widget.appState),
           TrackingScreen(appState: widget.appState),
+          PatternsScreen(appState: widget.appState),
           SettingsScreen(appState: widget.appState),
         ];
 
         final selectedGame = widget.appState.selectedGame;
         final selectedRepo = widget.appState.selectedRepository;
+        final activeBranch = selectedRepo != null
+            ? widget.appState.branches
+                .where((b) => b.name == selectedRepo.currentBranch)
+                .firstOrNull
+            : null;
 
         return Scaffold(
           body: Row(
@@ -48,12 +55,24 @@ class _HomeShellState extends State<HomeShell> {
                 selectedIndex: _selectedIndex,
                 onDestinationSelected: (i) => setState(() => _selectedIndex = i),
                 labelType: NavigationRailLabelType.all,
-                leading: const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 14),
-                  child: Icon(
-                    Icons.shield_outlined,
-                    size: 28,
-                    color: AppTheme.accentPrimary,
+                leading: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  child: Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: AppTheme.accentPrimary.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: AppTheme.accentPrimary.withValues(alpha: 0.6),
+                      ),
+                    ),
+                    alignment: Alignment.center,
+                    child: const Icon(
+                      Icons.shield_outlined,
+                      size: 22,
+                      color: AppTheme.accentPrimary,
+                    ),
                   ),
                 ),
                 destinations: const [
@@ -73,6 +92,11 @@ class _HomeShellState extends State<HomeShell> {
                     label: Text('Tracking'),
                   ),
                   NavigationRailDestination(
+                    icon: Icon(Icons.radar_outlined),
+                    selectedIcon: Icon(Icons.radar),
+                    label: Text('Patterns'),
+                  ),
+                  NavigationRailDestination(
                     icon: Icon(Icons.settings_outlined),
                     selectedIcon: Icon(Icons.settings),
                     label: Text('Settings'),
@@ -85,9 +109,14 @@ class _HomeShellState extends State<HomeShell> {
                   children: [
                     if (selectedGame != null)
                       Container(
-                        height: 34,
+                        height: 40,
                         padding: const EdgeInsets.symmetric(horizontal: 16),
-                        color: AppTheme.bgElevated,
+                        decoration: const BoxDecoration(
+                          color: AppTheme.bgElevated,
+                          border: Border(
+                            bottom: BorderSide(color: AppTheme.borderSubtle),
+                          ),
+                        ),
                         child: Row(
                           children: [
                             Text(
@@ -95,28 +124,47 @@ class _HomeShellState extends State<HomeShell> {
                               style: const TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600,
+                                color: AppTheme.textPrimary,
                               ),
                             ),
+                            const SizedBox(width: 8),
+                            _StatusPill(
+                              selectedGame.provider.displayName,
+                              AppTheme.accentPrimary,
+                            ),
                             if (selectedRepo != null) ...[
-                              const SizedBox(width: 12),
-                              Text(
+                              const SizedBox(width: 8),
+                              _StatusPill(
                                 'Branch: ${selectedRepo.currentBranch}',
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: AppTheme.accentSecondary,
-                                ),
+                                AppTheme.statusClean,
                               ),
+                              if (activeBranch?.targetDir != null) ...[
+                                const SizedBox(width: 10),
+                                Flexible(
+                                  child: Text(
+                                    'Dir: ${activeBranch!.targetDir!}',
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontFamily: 'monospace',
+                                      color: AppTheme.textMuted,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ],
                             const Spacer(),
-                            if (widget.appState.hasPendingChanges)
-                              const Text(
+                            _StatusPill(
+                              'Min Interval: ${widget.appState.autoSnapshotDebounceSeconds}s',
+                              AppTheme.accentSecondary,
+                            ),
+                            if (widget.appState.hasPendingChanges) ...[
+                              const SizedBox(width: 8),
+                              const _StatusPill(
                                 'Pending Changes',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w600,
-                                  color: AppTheme.statusPending,
-                                ),
+                                AppTheme.statusPending,
                               ),
+                            ],
                           ],
                         ),
                       ),
@@ -128,6 +176,33 @@ class _HomeShellState extends State<HomeShell> {
           ),
         );
       },
+    );
+  }
+}
+
+class _StatusPill extends StatelessWidget {
+  final String label;
+  final Color color;
+
+  const _StatusPill(this.label, this.color);
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: color.withValues(alpha: 0.7)),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 10,
+          fontWeight: FontWeight.w600,
+          color: color,
+        ),
+      ),
     );
   }
 }

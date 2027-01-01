@@ -133,16 +133,25 @@ class SteamDiscoveryService {
   SteamDiscoveryService({http.Client? httpClient})
       : _httpClient = httpClient ?? http.Client();
 
-  /// Detects Steam installation root directories on Windows.
+  /// Detects Steam installation root directories on Windows, macOS, and Linux.
   Future<List<String>> detectSteamPaths({
     List<String>? customPaths,
     bool includeDefaultLocations = true,
   }) async {
+    final home = Platform.environment['HOME'] ?? '';
     final candidates = <String>{
       ...?customPaths,
-      if (includeDefaultLocations) ...[
+      if (includeDefaultLocations && Platform.isWindows) ...[
         r'C:\Program Files (x86)\Steam',
         r'C:\Program Files\Steam',
+      ],
+      if (includeDefaultLocations && Platform.isMacOS && home.isNotEmpty) ...[
+        p.join(home, 'Library', 'Application Support', 'Steam'),
+      ],
+      if (includeDefaultLocations && Platform.isLinux && home.isNotEmpty) ...[
+        p.join(home, '.steam', 'steam'),
+        p.join(home, '.local', 'share', 'Steam'),
+        p.join(home, '.var', 'app', 'com.valvesoftware.Steam', '.local', 'share', 'Steam'),
       ],
     };
 

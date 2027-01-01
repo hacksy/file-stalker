@@ -1,7 +1,9 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../../domain/exceptions/vault_exceptions.dart';
+import '../../domain/models/annotation.dart';
 import '../../domain/models/snapshot.dart';
 import '../../services/app_state.dart';
 import '../theme/app_theme.dart';
@@ -56,9 +58,7 @@ class SnapshotDetailsPanel extends StatelessWidget {
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text(
-                'Restored to ${snapshot.id.substring(0, 8)}.',
-              ),
+              content: Text('Restored to ${snapshot.id.substring(0, 8)}.'),
             ),
           );
         }
@@ -67,6 +67,176 @@ class SnapshotDetailsPanel extends StatelessWidget {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Restore failed: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _editAnnotation(BuildContext context) async {
+    final msgCtrl = TextEditingController(text: snapshot.message ?? '');
+    final descCtrl = TextEditingController(
+      text: snapshot.annotation?.description ?? '',
+    );
+    var opType = snapshot.annotation?.operationType ?? OperationType.normalSave;
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Edit Snapshot Annotation'),
+          content: SizedBox(
+            width: 460,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: msgCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Snapshot Message',
+                  ),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<OperationType>(
+                  initialValue: opType,
+                  decoration: const InputDecoration(labelText: 'Operation Type'),
+                  items: OperationType.values
+                      .map((e) => DropdownMenuItem(
+                            value: e,
+                            child: Text(e.displayName),
+                          ))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setDialogState(() => opType = v);
+                  },
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: descCtrl,
+                  maxLines: 3,
+                  decoration: const InputDecoration(
+                    labelText: 'Notes / Annotation Description',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Save Changes'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (saved == true) {
+      await appState.updateSnapshotAnnotation(
+        snapshotId: snapshot.id,
+        description: descCtrl.text,
+        message: msgCtrl.text,
+        operationType: opType,
+      );
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Snapshot annotation updated.')),
+        );
+      }
+    }
+  }
+
+  Future<void> _handleDelete(BuildContext context) async {
+    final childCount =
+        appState.snapshots.where((s) => s.parentId == snapshot.id).length;
+    final isBranchHead =
+        appState.branches.any((b) => b.headSnapshotId == snapshot.id);
+    var gcBlobs = true;
+
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Delete / Prune Snapshot?'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Delete snapshot ${snapshot.id.substring(0, 8)}?\n\n'
+                '$childCount child snapshot(s) will be reparented to its parent.'
+                '${isBranchHead ? "\n\nWarning: this is currently a branch HEAD; the branch pointer will move back to its parent." : ""}',
+              ),
+              const SizedBox(height: 12),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Garbage-collect unreferenced blobs'),
+                value: gcBlobs,
+                onChanged: (v) => setDialogState(() => gcBlobs = v ?? true),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: AppTheme.statusError,
+              ),
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Delete Snapshot'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (confirm != true) return;
+    try {
+      final res = await appState.deleteSnapshot(
+        snapshot.id,
+        allowDeleteBranchHead: isBranchHead,
+        gcUnreferencedObjects: gcBlobs,
+      );
+      if (context.mounted && res != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Deleted snapshot (${res.reparentedChildren} reparented, ${res.deletedObjects} unused blob(s) removed).',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Delete failed: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _handleExportFiles(BuildContext context) async {
+    final destDir = await FilePicker.getDirectoryPath(
+      dialogTitle: 'Select Export Folder for Snapshot Files',
+    );
+    if (destDir == null) return;
+    try {
+      final count = await appState.exportSnapshotFiles(snapshot, destDir);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Exported $count file(s) to $destDir')),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Export failed: $e')),
         );
       }
     }
@@ -103,12 +273,33 @@ class SnapshotDetailsPanel extends StatelessWidget {
                   ),
                 ),
               ),
-              if (!snapshot.isOrigin)
+              if (!snapshot.isOrigin) ...[
+                IconButton(
+                  icon: const Icon(Icons.edit_note, size: 20),
+                  tooltip: 'Edit Annotation / Message',
+                  onPressed: () => _editAnnotation(context),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.folder_zip_outlined, size: 18),
+                  tooltip: 'Export Snapshot Files',
+                  onPressed: () => _handleExportFiles(context),
+                ),
+                IconButton(
+                  icon: const Icon(
+                    Icons.delete_outline,
+                    size: 18,
+                    color: AppTheme.statusError,
+                  ),
+                  tooltip: 'Delete / Prune Snapshot',
+                  onPressed: () => _handleDelete(context),
+                ),
+                const SizedBox(width: 4),
                 FilledButton.icon(
                   icon: const Icon(Icons.restore, size: 16),
                   label: const Text('Restore'),
                   onPressed: () => _handleRestore(context),
                 ),
+              ],
             ],
           ),
           const SizedBox(height: 10),
@@ -122,9 +313,20 @@ class SnapshotDetailsPanel extends StatelessWidget {
           ),
           if (snapshot.annotation != null) ...[
             const Divider(height: 20),
-            const Text(
-              'Annotation',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            Row(
+              children: [
+                const Text(
+                  'Annotation',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                ),
+                const Spacer(),
+                if (!snapshot.isOrigin)
+                  TextButton.icon(
+                    icon: const Icon(Icons.edit, size: 14),
+                    label: const Text('Edit'),
+                    onPressed: () => _editAnnotation(context),
+                  ),
+              ],
             ),
             const SizedBox(height: 6),
             _MetaRow(

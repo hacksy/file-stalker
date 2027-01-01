@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
@@ -74,22 +75,44 @@ class GameDetailsScreen extends StatelessWidget {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  SizedBox(
-                    width: 150,
-                    height: 215,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(10),
-                      child: game.coverImagePath != null &&
-                              File(game.coverImagePath!).existsSync()
-                          ? Image.file(
-                              File(game.coverImagePath!),
-                              fit: BoxFit.cover,
-                            )
-                          : Container(
-                              color: AppTheme.bgElevated,
-                              child: const Icon(Icons.sports_esports, size: 48),
-                            ),
-                    ),
+                  Column(
+                    children: [
+                      SizedBox(
+                        width: 150,
+                        height: 215,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: game.coverImagePath != null &&
+                                  File(game.coverImagePath!).existsSync()
+                              ? Image.file(
+                                  File(game.coverImagePath!),
+                                  fit: BoxFit.cover,
+                                )
+                              : Container(
+                                  color: AppTheme.bgElevated,
+                                  child: const Icon(Icons.sports_esports, size: 48),
+                                ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        width: 150,
+                        child: OutlinedButton.icon(
+                          icon: const Icon(Icons.image_outlined, size: 14),
+                          label: const Text('Thumbnail', style: TextStyle(fontSize: 12)),
+                          onPressed: () async {
+                            final files = await FilePicker.pickFiles(
+                              type: FileType.image,
+                            );
+                            if (files.isNotEmpty && files.first.path != null) {
+                              await appState.updateSelectedGameCover(
+                                files.first.path!,
+                              );
+                            }
+                          },
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(width: 20),
                   Expanded(
@@ -160,7 +183,8 @@ class GameDetailsScreen extends StatelessWidget {
                                   ),
                                   title: Text(b.name),
                                   subtitle: Text(
-                                    'HEAD: ${b.headSnapshotId.substring(0, 8)}',
+                                    'HEAD: ${b.headSnapshotId.substring(0, 8)}'
+                                    '${b.targetDir != null ? "\nDir: ${b.targetDir!}" : ""}',
                                     style: const TextStyle(
                                       fontFamily: 'monospace',
                                       fontSize: 11,

@@ -91,6 +91,11 @@ class RepositoryLayout {
     final file = File(p.join(refsHeadsDir(gameReference).path, safeName));
     await file.parent.create(recursive: true);
     await file.writeAsString('${branch.headSnapshotId}\n');
+    final metaFile =
+        File(p.join(refsHeadsDir(gameReference).path, '$safeName.meta.json'));
+    await metaFile.writeAsString(
+      const JsonEncoder.withIndent('  ').convert(branch.toJson()),
+    );
   }
 
   Future<void> writeAnnotationFile(
@@ -104,5 +109,17 @@ class RepositoryLayout {
     await file.writeAsString(
       const JsonEncoder.withIndent('  ').convert(annotation.toJson()),
     );
+  }
+
+  Future<void> deleteAnnotationFile(
+    String gameReference,
+    String annotationId,
+  ) async {
+    final file = File(
+      p.join(annotationsDir(gameReference).path, '$annotationId.json'),
+    );
+    if (await file.exists()) {
+      await file.delete();
+    }
   }
 }

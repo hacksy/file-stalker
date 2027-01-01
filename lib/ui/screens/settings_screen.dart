@@ -92,12 +92,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 Row(
                   children: [
                     SizedBox(
-                      width: 180,
+                      width: 240,
                       child: TextField(
                         controller: _debounceController,
                         keyboardType: TextInputType.number,
                         decoration: const InputDecoration(
-                          labelText: 'Debounce Period (seconds)',
+                          labelText: 'Min Interval / Debounce (seconds)',
+                          helperText: 'Default: 10 seconds between auto-snapshots',
                         ),
                       ),
                     ),
@@ -129,7 +130,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Windows Background & System Tray',
+                  'Desktop Background & System Tray',
                   style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 8),
@@ -137,7 +138,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   contentPadding: EdgeInsets.zero,
                   title: const Text('Keep running in background when closed'),
                   subtitle: const Text(
-                    'Closing the window hides it to the Windows system tray so file tracking continues',
+                    'On Windows, macOS, and Linux, closing the window hides it to the system tray so file tracking continues',
                   ),
                   value: widget.appState.runInBackgroundOnClose,
                   onChanged: (v) {
@@ -148,9 +149,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('Minimize to System Tray instead of Taskbar'),
+                  title: const Text('Minimize to System Tray instead of Taskbar/Dock'),
                   subtitle: const Text(
-                    'When disabled, minimizing keeps the app in the Windows taskbar while tracking continues',
+                    'When disabled, minimizing keeps the app in the taskbar/dock while tracking continues',
                   ),
                   value: widget.appState.minimizeToTray,
                   onChanged: (v) {

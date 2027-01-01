@@ -118,6 +118,31 @@ class ObjectStore {
     return actualHash == sha256Hash;
   }
 
+  /// Deletes the stored object for [sha256Hash] if it exists.
+  Future<bool> deleteObject(String sha256Hash) async {
+    final objFile = File(objectPathForHash(sha256Hash));
+    if (await objFile.exists()) {
+      await objFile.delete();
+      return true;
+    }
+    return false;
+  }
+
+  /// Lists all SHA-256 object hashes currently stored on disk.
+  Future<List<String>> listObjectHashes() async {
+    if (!await objectsDir.exists()) return const [];
+    final hashes = <String>[];
+    await for (final entity in objectsDir.list(recursive: true)) {
+      if (entity is File) {
+        final name = p.basename(entity.path);
+        if (name.length == 64 && RegExp(r'^[a-fA-F0-9]{64}$').hasMatch(name)) {
+          hashes.add(name.toLowerCase());
+        }
+      }
+    }
+    return hashes;
+  }
+
   /// Restores the object [sha256Hash] to [destinationPath] atomically,
   /// preserving exact binary contents.
   Future<void> restoreObjectToPath(
@@ -168,22 +193,36 @@ class ObjectStore {
     FileSystemException e,
   ) {
     final code = e.osError?.errorCode;
-    // Windows error codes:
-    // 2 = ERROR_FILE_NOT_FOUND, 3 = ERROR_PATH_NOT_FOUND
-    // 5 = ERROR_ACCESS_DENIED
-    // 15 = ERROR_INVALID_DRIVE, 21 = ERROR_NOT_READY
-    // 32 = ERROR_SHARING_VIOLATION, 33 = ERROR_LOCK_VIOLATION
-    if (code == 2 || code == 3) {
-      return MissingFileException(path, e);
-    }
-    if (code == 32 || code == 33) {
-      return FileLockedException(path, e);
-    }
-    if (code == 5) {
-      return FilePermissionException(path, e);
-    }
-    if (code == 15 || code == 21) {
-      return DriveUnavailableException(path, e);
+    if (Platform.isWindows) {
+      // Windows error codes:
+      // 2 = ERROR_FILE_NOT_FOUND, 3 = ERROR_PATH_NOT_FOUND
+      // 5 = ERROR_ACCESS_DENIED
+      // 15 = ERROR_INVALID_DRIVE, 21 = ERROR_NOT_READY
+      // 32 = ERROR_SHARING_VIOLATION, 33 = ERROR_LOCK_VIOLATION
+      if (code == 2 || code == 3) {
+        return MissingFileException(path, e);
+      }
+      if (code == 32 || code == 33) {
+        return FileLockedException(path, e);
+      }
+      if (code == 5) {
+        return FilePermissionException(path, e);
+      }
+      if (code == 15 || code == 21) {
+        return DriveUnavailableException(path, e);
+      }
+    } else {
+      // POSIX (macOS / Linux / Android) errno values:
+      // 1 = EPERM, 2 = ENOENT, 13 = EACCES, 11/35 = EAGAIN/EWOULDBLOCK
+      if (code == 2) {
+        return MissingFileException(path, e);
+      }
+      if (code == 1 || code == 13) {
+        return FilePermissionException(path, e);
+      }
+      if (code == 11 || code == 35) {
+        return FileLockedException(path, e);
+      }
     }
     return VaultException('Filesystem error on $path: ${e.message}', e);
   }

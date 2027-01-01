@@ -1,8 +1,10 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../../domain/exceptions/vault_exceptions.dart';
 import '../../domain/models/snapshot.dart';
 import '../../services/app_state.dart';
+import '../theme/app_theme.dart';
 import '../widgets/commit_graph_widget.dart';
 import 'snapshot_details_screen.dart';
 
@@ -17,43 +19,87 @@ class HistoryScreen extends StatefulWidget {
 
 class _HistoryScreenState extends State<HistoryScreen> {
   Snapshot? _selectedSnapshot;
+  String _search = '';
 
   Future<void> _createBranchDialog() async {
     final controller = TextEditingController();
-    final branchName = await showDialog<String>(
+    final targetDirCtrl = TextEditingController();
+    final descCtrl = TextEditingController();
+
+    final result = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Create Branch'),
         content: SizedBox(
-          width: 360,
-          child: TextField(
-            controller: controller,
-            autofocus: true,
-            decoration: const InputDecoration(
-              labelText: 'Branch Name',
-              hintText: 'e.g. experimental-build',
-            ),
+          width: 460,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: controller,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  labelText: 'Branch Name *',
+                  hintText: 'e.g. modded-install or rom-set-us',
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: targetDirCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Mapped Directory (Optional)',
+                        hintText: 'For divergent installs, mods, or save slots',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton(
+                    onPressed: () async {
+                      final dir = await FilePicker.getDirectoryPath();
+                      if (dir != null) targetDirCtrl.text = dir;
+                    },
+                    child: const Text('Browse'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: descCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Description (Optional)',
+                ),
+              ),
+            ],
           ),
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx),
+            onPressed: () => Navigator.pop(ctx, false),
             child: const Text('Cancel'),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
-            child: const Text('Create'),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Create Branch'),
           ),
         ],
       ),
     );
 
-    if (branchName == null || branchName.isEmpty) return;
+    final branchName = controller.text.trim();
+    if (result != true || branchName.isEmpty) return;
 
     try {
       await widget.appState.createBranch(
         branchName,
         fromSnapshotId: _selectedSnapshot?.id,
+        targetDir: targetDirCtrl.text.trim().isEmpty
+            ? null
+            : targetDirCtrl.text.trim(),
+        description:
+            descCtrl.text.trim().isEmpty ? null : descCtrl.text.trim(),
       );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -66,6 +112,23 @@ class _HistoryScreenState extends State<HistoryScreen> {
           SnackBar(content: Text('Failed to create branch: $e')),
         );
       }
+    }
+  }
+
+  Future<void> _exportHistory() async {
+    final game = widget.appState.selectedGame;
+    final defaultName =
+        '${(game?.name ?? 'history').replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_')}_history.json';
+    final destDir = await FilePicker.getDirectoryPath(
+      dialogTitle: 'Select Folder to Export Snapshot History JSON',
+    );
+    if (destDir == null) return;
+    final dest = '$destDir/$defaultName';
+    await widget.appState.exportSelectedHistoryJson(dest);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Exported history JSON to $dest')),
+      );
     }
   }
 
@@ -134,13 +197,24 @@ class _HistoryScreenState extends State<HistoryScreen> {
       );
     }
 
-    final snapshots = widget.appState.snapshots;
+    final allSnapshots = widget.appState.snapshots;
+    final snapshots = _search.isEmpty
+        ? allSnapshots
+        : allSnapshots.where((s) {
+            final q = _search.toLowerCase();
+            return (s.message?.toLowerCase().contains(q) ?? false) ||
+                s.branch.toLowerCase().contains(q) ||
+                s.id.toLowerCase().contains(q) ||
+                (s.annotation?.description.toLowerCase().contains(q) ?? false);
+          }).toList();
     final branches = widget.appState.branches;
+    final activeBranchObj =
+        branches.where((b) => b.name == repo.currentBranch).firstOrNull;
 
     // Keep selected snapshot synced if it still belongs to this repo.
     final activeSelected = _selectedSnapshot != null &&
-            snapshots.any((s) => s.id == _selectedSnapshot!.id)
-        ? snapshots.firstWhere((s) => s.id == _selectedSnapshot!.id)
+            allSnapshots.any((s) => s.id == _selectedSnapshot!.id)
+        ? allSnapshots.firstWhere((s) => s.id == _selectedSnapshot!.id)
         : (snapshots.isNotEmpty ? snapshots.last : null);
 
     return Column(
@@ -156,7 +230,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   fontWeight: FontWeight.w700,
                 ),
               ),
-              const SizedBox(width: 20),
+              const SizedBox(width: 16),
               const Text('Branch:', style: TextStyle(fontSize: 13)),
               const SizedBox(width: 8),
               DropdownButton<String>(
@@ -167,7 +241,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     .map(
                       (b) => DropdownMenuItem(
                         value: b.name,
-                        child: Text(b.name),
+                        child: Text(
+                          b.targetDir != null
+                              ? '${b.name} (${b.targetDir!.split(RegExp(r'[\\/]')).last})'
+                              : b.name,
+                        ),
                       ),
                     )
                     .toList(),
@@ -178,19 +256,46 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 },
               ),
               const SizedBox(width: 8),
+              SizedBox(
+                width: 200,
+                child: TextField(
+                  decoration: const InputDecoration(
+                    prefixIcon: Icon(Icons.search, size: 16),
+                    hintText: 'Filter snapshots...',
+                  ),
+                  onChanged: (v) => setState(() => _search = v),
+                ),
+              ),
+              const Spacer(),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.file_download_outlined, size: 16),
+                label: const Text('Export JSON'),
+                onPressed: _exportHistory,
+              ),
+              const SizedBox(width: 8),
               OutlinedButton.icon(
                 icon: const Icon(Icons.call_split, size: 16),
                 label: const Text('New Branch'),
                 onPressed: _createBranchDialog,
               ),
-              const Spacer(),
-              Text(
-                '${snapshots.length} snapshots • ${branches.length} branches',
-                style: TextStyle(fontSize: 12, color: Colors.grey.shade400),
-              ),
             ],
           ),
         ),
+        if (activeBranchObj?.targetDir != null)
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
+            color: AppTheme.bgElevated,
+            child: Text(
+              'Branch directory mapping: ${activeBranchObj!.targetDir!}'
+              '${activeBranchObj.description != null ? "  •  ${activeBranchObj.description!}" : ""}',
+              style: const TextStyle(
+                fontSize: 11,
+                fontFamily: 'monospace',
+                color: AppTheme.accentSecondary,
+              ),
+            ),
+          ),
         const Divider(height: 1),
         Expanded(
           child: Row(

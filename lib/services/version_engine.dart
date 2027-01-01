@@ -11,10 +11,12 @@ import '../domain/models/game.dart';
 import '../domain/models/repository.dart';
 import '../domain/models/snapshot.dart';
 import '../domain/models/tracked_file.dart';
+import '../domain/models/tracking_target.dart';
 import '../persistence/game_dao.dart';
 import '../persistence/object_store.dart';
 import '../persistence/repository_dao.dart';
 import '../persistence/repository_layout.dart';
+import 'pattern_matcher.dart';
 
 class BranchSwitchPlan {
   final String fromBranch;
@@ -289,6 +291,300 @@ class VersionEngine {
     await _updateGamePendingStatus(repo);
   }
 
+  // --- Tracking Targets (Files, Recursive Folders & Exclusions) ---
+
+  /// Adds a file or recursive directory tracking target with optional
+  /// [excludePatterns], then indexes matching files into `tracked_files`.
+  Future<TrackingTarget> addTrackingTarget({
+    required String repositoryId,
+    required String path,
+    bool? isDirectory,
+    List<String> excludePatterns = const [],
+  }) async {
+    final repo = await _requireRepository(repositoryId);
+    final normalized = p.normalize(path);
+    final detectedDir = isDirectory ?? await Directory(normalized).exists();
+
+    final existing = (await _repoDao.getTrackingTargets(repositoryId))
+        .where((t) => p.equals(t.path, normalized))
+        .firstOrNull;
+    if (existing != null) {
+      return updateTrackingTarget(
+        repositoryId: repositoryId,
+        targetId: existing.id,
+        path: normalized,
+        isDirectory: detectedDir,
+        excludePatterns: excludePatterns,
+      );
+    }
+
+    final now = DateTime.now().toUtc();
+    final target = TrackingTarget(
+      id: _uuid.v4(),
+      repositoryId: repo.id,
+      path: normalized,
+      isDirectory: detectedDir,
+      excludePatterns: excludePatterns
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toList(),
+      createdAt: now,
+      updatedAt: now,
+    );
+
+    await _repoDao.upsertTrackingTarget(target);
+    await rescanTrackingTargets(repo.id);
+    return target;
+  }
+
+  /// Updates an existing tracking target's path, file/folder mode, or
+  /// exclusion rules and gracefully re-indexes `tracked_files` without
+  /// modifying existing snapshot history.
+  Future<TrackingTarget> updateTrackingTarget({
+    required String repositoryId,
+    required String targetId,
+    String? path,
+    bool? isDirectory,
+    List<String>? excludePatterns,
+  }) async {
+    final repo = await _requireRepository(repositoryId);
+    final existing = await _repoDao.getTrackingTargetById(targetId);
+    if (existing == null || existing.repositoryId != repo.id) {
+      throw VaultException('Tracking target not found: $targetId');
+    }
+
+    final nextPath = path != null ? p.normalize(path) : existing.path;
+    final nextIsDir = isDirectory ?? existing.isDirectory;
+    final nextExcludes = excludePatterns != null
+        ? excludePatterns
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty)
+            .toList()
+        : existing.excludePatterns;
+
+    final updated = existing.copyWith(
+      path: nextPath,
+      isDirectory: nextIsDir,
+      excludePatterns: nextExcludes,
+      updatedAt: DateTime.now().toUtc(),
+    );
+
+    await _repoDao.upsertTrackingTarget(updated);
+    await rescanTrackingTargets(repo.id, pruneRemovedFromTargets: true);
+    return updated;
+  }
+
+  Future<void> removeTrackingTarget(
+    String repositoryId,
+    String targetId, {
+    bool pruneTrackedFiles = true,
+  }) async {
+    final repo = await _requireRepository(repositoryId);
+    await _repoDao.deleteTrackingTarget(targetId);
+    await rescanTrackingTargets(
+      repo.id,
+      pruneRemovedFromTargets: pruneTrackedFiles,
+    );
+  }
+
+  Future<List<TrackingTarget>> listTrackingTargets(String repositoryId) async {
+    await _requireRepository(repositoryId);
+    return _repoDao.getTrackingTargets(repositoryId);
+  }
+
+  /// Scans all configured [TrackingTarget]s recursively, skips paths matched by
+  /// each target's exclusion rules, and synchronizes `tracked_files` with the
+  /// discovered files.
+  ///
+  /// When the repository has an active branch with a mapped `targetDir`,
+  /// directory targets are resolved relative to that branch's directory when
+  /// appropriate. Existing snapshot history is never altered.
+  Future<List<TrackedFile>> rescanTrackingTargets(
+    String repositoryId, {
+    bool pruneRemovedFromTargets = false,
+  }) async {
+    final repo = await _requireRepository(repositoryId);
+    final targets = await _repoDao.getTrackingTargets(repo.id);
+    if (targets.isEmpty && !pruneRemovedFromTargets) {
+      return _repoDao.getTrackedFiles(repo.id);
+    }
+
+    final currentTracked = await _repoDao.getTrackedFiles(repo.id);
+    final trackedByPath = {
+      for (final tf in currentTracked)
+        p.normalize(tf.originalPath).toLowerCase(): tf,
+    };
+
+    final activeBranch = await _repoDao.getBranch(repo.id, repo.currentBranch);
+    final branchHeadSnap = activeBranch != null
+        ? await _repoDao.getSnapshotById(activeBranch.headSnapshotId)
+        : null;
+    final headByRelId = {
+      if (branchHeadSnap != null)
+        for (final e in branchHeadSnap.fileTree) e.relativeId: e,
+    };
+
+    final discoveredNormalizedPaths = <String>{};
+    final allTracked = List<TrackedFile>.from(currentTracked);
+
+    for (final target in targets) {
+      final rootPath = target.path;
+      if (target.isDirectory) {
+        final dir = Directory(rootPath);
+        if (!await dir.exists()) continue;
+
+        await for (final entity in dir.list(recursive: true, followLinks: false)) {
+          if (entity is! File) continue;
+          final absPath = p.normalize(entity.path);
+          final relPath = p.relative(absPath, from: rootPath);
+
+          if (PatternMatcher.isExcluded(
+            relativePath: relPath,
+            patterns: target.excludePatterns,
+          )) {
+            continue;
+          }
+
+          final key = absPath.toLowerCase();
+          discoveredNormalizedPaths.add(key);
+
+          final stat = await entity.stat();
+          final existing = trackedByPath[key];
+          String hash;
+          try {
+            hash = await ObjectStore.computeFileHash(entity);
+          } on VaultException {
+            continue;
+          }
+
+          if (existing != null) {
+            final headEntry = headByRelId[existing.relativeId];
+            final newStatus = headEntry == null
+                ? TrackedFileStatus.newFile
+                : (hash == headEntry.sha256Hash
+                    ? TrackedFileStatus.clean
+                    : TrackedFileStatus.modified);
+            final updated = existing.copyWith(
+              fileSize: stat.size,
+              sha256Hash: hash,
+              lastModified: stat.modified.toUtc(),
+              status: newStatus,
+            );
+            await _repoDao.upsertTrackedFile(updated);
+            trackedByPath[key] = updated;
+          } else {
+            final relId = _generateRelativeId(absPath, allTracked);
+            final headEntry = headByRelId[relId];
+            final newStatus = headEntry == null
+                ? TrackedFileStatus.newFile
+                : (hash == headEntry.sha256Hash
+                    ? TrackedFileStatus.clean
+                    : TrackedFileStatus.modified);
+            final created = TrackedFile(
+              id: _uuid.v4(),
+              repositoryId: repo.id,
+              originalPath: absPath,
+              relativeId: relId,
+              fileName: p.basename(absPath),
+              fileSize: stat.size,
+              sha256Hash: hash,
+              lastModified: stat.modified.toUtc(),
+              status: newStatus,
+            );
+            await _repoDao.upsertTrackedFile(created);
+            trackedByPath[key] = created;
+            allTracked.add(created);
+          }
+        }
+      } else {
+        // Single file target
+        final absPath = p.normalize(rootPath);
+        final fileName = p.basename(absPath);
+        if (PatternMatcher.isExcluded(
+          relativePath: fileName,
+          patterns: target.excludePatterns,
+        )) {
+          continue;
+        }
+        final key = absPath.toLowerCase();
+        discoveredNormalizedPaths.add(key);
+
+        final file = File(absPath);
+        final existing = trackedByPath[key];
+        if (!await file.exists()) {
+          if (existing != null) {
+            await _repoDao.upsertTrackedFile(
+              existing.copyWith(status: TrackedFileStatus.missing),
+            );
+          }
+          continue;
+        }
+        final stat = await file.stat();
+        final hash = await ObjectStore.computeFileHash(file);
+        if (existing != null) {
+          final headEntry = headByRelId[existing.relativeId];
+          final newStatus = headEntry == null
+              ? TrackedFileStatus.newFile
+              : (hash == headEntry.sha256Hash
+                  ? TrackedFileStatus.clean
+                  : TrackedFileStatus.modified);
+          await _repoDao.upsertTrackedFile(existing.copyWith(
+            fileSize: stat.size,
+            sha256Hash: hash,
+            lastModified: stat.modified.toUtc(),
+            status: newStatus,
+          ));
+        } else {
+          final relId = _generateRelativeId(absPath, allTracked);
+          final created = TrackedFile(
+            id: _uuid.v4(),
+            repositoryId: repo.id,
+            originalPath: absPath,
+            relativeId: relId,
+            fileName: fileName,
+            fileSize: stat.size,
+            sha256Hash: hash,
+            lastModified: stat.modified.toUtc(),
+            status: TrackedFileStatus.newFile,
+          );
+          await _repoDao.upsertTrackedFile(created);
+          allTracked.add(created);
+        }
+      }
+    }
+
+    if (pruneRemovedFromTargets) {
+      for (final tf in currentTracked) {
+        final key = p.normalize(tf.originalPath).toLowerCase();
+        if (!discoveredNormalizedPaths.contains(key)) {
+          await _repoDao.deleteTrackedFile(tf.id);
+        }
+      }
+    } else {
+      // Mark files previously seen under directory targets that disappeared as missing.
+      for (final tf in currentTracked) {
+        final key = p.normalize(tf.originalPath).toLowerCase();
+        if (discoveredNormalizedPaths.contains(key)) continue;
+        final belongsToDirTarget = targets.any(
+          (t) =>
+              t.isDirectory &&
+              p.isWithin(t.path, tf.originalPath),
+        );
+        if (belongsToDirTarget) {
+          final stillExists = await File(tf.originalPath).exists();
+          if (!stillExists) {
+            await _repoDao.upsertTrackedFile(
+              tf.copyWith(status: TrackedFileStatus.missing),
+            );
+          }
+        }
+      }
+    }
+
+    await _updateGamePendingStatus(repo);
+    return _repoDao.getTrackedFiles(repo.id);
+  }
+
   /// Creates a new snapshot on the current branch capturing the current state
   /// of all tracked files.
   ///
@@ -404,11 +700,15 @@ class VersionEngine {
   }
 
   /// Creates a new branch pointing to [fromSnapshotId] (or the current
-  /// branch's head if omitted).
+  /// branch's head if omitted). Optionally maps the branch to a divergent
+  /// local directory via [targetDir] (e.g., separate installs, mod packs,
+  /// save slots, or ROM sets).
   Future<Branch> createBranch({
     required String repositoryId,
     required String branchName,
     String? fromSnapshotId,
+    String? targetDir,
+    String? description,
   }) async {
     final trimmed = branchName.trim();
     if (trimmed.isEmpty) {
@@ -440,12 +740,48 @@ class VersionEngine {
       repositoryId: repo.id,
       name: trimmed,
       headSnapshotId: targetSnapshotId,
+      targetDir: targetDir?.trim().isEmpty == true
+          ? null
+          : (targetDir != null ? p.normalize(targetDir.trim()) : null),
+      description: description?.trim().isEmpty == true
+          ? null
+          : description?.trim(),
       createdAt: DateTime.now().toUtc(),
     );
 
     await _repoDao.upsertBranch(branch);
     await _layout.writeBranchRef(repo.gameReference, branch);
     return branch;
+  }
+
+  /// Updates a branch's optional mapped directory and/or description.
+  Future<Branch> updateBranchMetadata({
+    required String repositoryId,
+    required String branchName,
+    String? targetDir,
+    bool clearTargetDir = false,
+    String? description,
+    bool clearDescription = false,
+  }) async {
+    final repo = await _requireRepository(repositoryId);
+    final existing = await _repoDao.getBranch(repo.id, branchName);
+    if (existing == null) {
+      throw BranchNotFoundException(branchName);
+    }
+    final updated = existing.copyWith(
+      targetDir: targetDir?.trim().isEmpty == true
+          ? null
+          : (targetDir != null ? p.normalize(targetDir.trim()) : null),
+      clearTargetDir: clearTargetDir || (targetDir != null && targetDir.trim().isEmpty),
+      description: description?.trim().isEmpty == true
+          ? null
+          : description?.trim(),
+      clearDescription:
+          clearDescription || (description != null && description.trim().isEmpty),
+    );
+    await _repoDao.upsertBranch(updated);
+    await _layout.writeBranchRef(repo.gameReference, updated);
+    return updated;
   }
 
   Future<List<Branch>> listBranches(String repositoryId) async {
@@ -571,6 +907,138 @@ class VersionEngine {
 
   Future<Snapshot?> getSnapshot(String snapshotId) {
     return _repoDao.getSnapshotById(snapshotId);
+  }
+
+  /// Updates an existing snapshot's annotation (description, operation type,
+  /// provenance) and optionally its [message], persisting to both SQLite and
+  /// `metadata/annotations/<id>.json`.
+  Future<Snapshot> updateSnapshotAnnotation({
+    required String repositoryId,
+    required String snapshotId,
+    required String description,
+    String? message,
+    OperationType? operationType,
+    String? author,
+    String? provenance,
+  }) async {
+    final repo = await _requireRepository(repositoryId);
+    final snap = await _repoDao.getSnapshotById(snapshotId);
+    if (snap == null || snap.repositoryId != repo.id) {
+      throw SnapshotNotFoundException(snapshotId);
+    }
+
+    if (message != null) {
+      final trimmedMsg = message.trim();
+      await _repoDao.updateSnapshotMessage(
+        snapshotId,
+        trimmedMsg.isEmpty ? null : trimmedMsg,
+      );
+    }
+
+    final existingAnn = snap.annotation;
+    final updatedAnn = existingAnn != null
+        ? existingAnn.copyWith(
+            description: description.trim(),
+            operationType: operationType ?? existingAnn.operationType,
+            author: author ?? existingAnn.author,
+            provenance: provenance ?? existingAnn.provenance,
+            timestamp: DateTime.now().toUtc(),
+          )
+        : SnapshotAnnotation(
+            id: ObjectStore.computeStringHash('ann:$snapshotId'),
+            snapshotId: snapshotId,
+            description: description.trim(),
+            author: author ?? snap.author,
+            operationType: operationType ?? OperationType.normalSave,
+            timestamp: DateTime.now().toUtc(),
+            provenance: provenance ?? 'User Annotation Edit',
+          );
+
+    await _repoDao.upsertAnnotation(updatedAnn);
+    await _layout.writeAnnotationFile(repo.gameReference, updatedAnn);
+
+    return (await _repoDao.getSnapshotById(snapshotId))!;
+  }
+
+  /// Safely deletes an intermediate snapshot and reparents its children to
+  /// its parent.
+  ///
+  /// Guardrails:
+  /// - Refuses to delete `vault-origin`.
+  /// - Refuses to delete a branch HEAD unless [allowDeleteBranchHead] is true
+  ///   (when true, moves the branch HEAD to `target.parentId`).
+  /// - Optionally removes unreferenced SHA-256 blobs from `objects/` when
+  ///   [gcUnreferencedObjects] is true.
+  Future<({int reparentedChildren, int deletedObjects})> deleteSnapshot({
+    required String repositoryId,
+    required String snapshotId,
+    bool allowDeleteBranchHead = false,
+    bool gcUnreferencedObjects = false,
+  }) async {
+    final repo = await _requireRepository(repositoryId);
+    final target = await _repoDao.getSnapshotById(snapshotId);
+    if (target == null || target.repositoryId != repo.id) {
+      throw SnapshotNotFoundException(snapshotId);
+    }
+    if (target.isOrigin) {
+      throw const VaultException('Cannot delete the vault-origin snapshot.');
+    }
+
+    final branches = await _repoDao.getBranches(repo.id);
+    final headBranches =
+        branches.where((b) => b.headSnapshotId == snapshotId).toList();
+    if (headBranches.isNotEmpty && !allowDeleteBranchHead) {
+      final names = headBranches.map((b) => b.name).join(', ');
+      throw VaultException(
+        'Cannot delete branch HEAD snapshot ($names) without confirming.',
+      );
+    }
+
+    final reparented = await _repoDao.deleteSnapshotAndReparent(
+      repositoryId: repo.id,
+      snapshotId: snapshotId,
+      newParentId: target.parentId,
+    );
+
+    if (target.annotation != null) {
+      await _layout.deleteAnnotationFile(
+        repo.gameReference,
+        target.annotation!.id,
+      );
+    }
+
+    // Keep on-disk branch refs in sync if any branch head moved.
+    if (target.parentId != null) {
+      for (final b in headBranches) {
+        final updatedBranch = b.copyWith(headSnapshotId: target.parentId);
+        await _layout.writeBranchRef(repo.gameReference, updatedBranch);
+      }
+    }
+
+    var deletedObjects = 0;
+    if (gcUnreferencedObjects) {
+      deletedObjects = await collectGarbage(repo.id);
+    }
+
+    return (reparentedChildren: reparented, deletedObjects: deletedObjects);
+  }
+
+  /// Removes binary blobs from `objects/` that are no longer referenced by any
+  /// snapshot in [repositoryId].
+  Future<int> collectGarbage(String repositoryId) async {
+    final repo = await _requireRepository(repositoryId);
+    final referenced = await _repoDao.getReferencedObjectHashes(repo.id);
+    final objectStore = _layout.objectStoreFor(repo.gameReference);
+    final stored = await objectStore.listObjectHashes();
+    var removed = 0;
+    for (final hash in stored) {
+      if (!referenced.contains(hash)) {
+        if (await objectStore.deleteObject(hash)) {
+          removed++;
+        }
+      }
+    }
+    return removed;
   }
 
   /// Computes file-level differences between [base] and [target] snapshots.

@@ -4,24 +4,36 @@ import 'package:intl/intl.dart';
 
 import '../../domain/models/annotation.dart';
 import '../../domain/models/tracked_file.dart';
+import '../../domain/models/tracking_target.dart';
 import '../../services/app_state.dart';
 import '../theme/app_theme.dart';
 
-class TrackingScreen extends StatelessWidget {
+class TrackingScreen extends StatefulWidget {
   final AppState appState;
 
   const TrackingScreen({super.key, required this.appState});
 
-  Future<void> _addFiles(BuildContext context) async {
+  @override
+  State<TrackingScreen> createState() => _TrackingScreenState();
+}
+
+class _TrackingScreenState extends State<TrackingScreen> {
+  String _search = '';
+
+  AppState get appState => widget.appState;
+
+  Future<void> _addFiles() async {
     final files = await FilePicker.pickFiles();
     if (files.isEmpty) return;
     final paths = files.map((f) => f.path).whereType<String>().toList();
     if (paths.isEmpty) return;
 
     try {
-      await appState.addTrackedFiles(paths);
+      for (final path in paths) {
+        await appState.addTrackingTarget(path: path, isDirectory: false);
+      }
     } catch (e) {
-      if (context.mounted) {
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Failed to track files: $e')),
         );
@@ -29,7 +41,148 @@ class TrackingScreen extends StatelessWidget {
     }
   }
 
-  Future<void> _createManualSnapshot(BuildContext context) async {
+  Future<void> _addFolder() async {
+    final dirPath = await FilePicker.getDirectoryPath();
+    if (dirPath == null || dirPath.isEmpty) return;
+    if (!mounted) return;
+    await _openTargetEditor(initialPath: dirPath, initialIsDir: true);
+  }
+
+  Future<void> _openTargetEditor({
+    TrackingTarget? existing,
+    String? initialPath,
+    bool initialIsDir = true,
+  }) async {
+    final pathCtrl = TextEditingController(
+      text: existing?.path ?? initialPath ?? '',
+    );
+    final excludesCtrl = TextEditingController(
+      text: (existing?.excludePatterns ?? const []).join(', '),
+    );
+    var isDir = existing?.isDirectory ?? initialIsDir;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text(
+            existing == null
+                ? 'Add Tracking Target'
+                : 'Edit Tracking Configuration',
+          ),
+          content: SizedBox(
+            width: 480,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: pathCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Target File or Folder Path *',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton(
+                      onPressed: () async {
+                        if (isDir) {
+                          final d = await FilePicker.getDirectoryPath();
+                          if (d != null) pathCtrl.text = d;
+                        } else {
+                          final f = await FilePicker.pickFiles();
+                          if (f.isNotEmpty && f.first.path != null) {
+                            pathCtrl.text = f.first.path!;
+                          }
+                        }
+                      },
+                      child: const Text('Browse'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Track folder recursively'),
+                  subtitle: const Text(
+                    'Include all nested subdirectories and files',
+                  ),
+                  value: isDir,
+                  onChanged: (v) => setDialogState(() => isDir = v),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: excludesCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Exclusion Rules (comma-separated)',
+                    hintText: '*.tmp, *.bak, cache/, logs/',
+                    helperText:
+                        'Supports globs, extensions, relative paths, or folder names',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(existing == null ? 'Add Target' : 'Save & Rescan'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (confirmed != true || pathCtrl.text.trim().isEmpty) return;
+
+    final patterns = excludesCtrl.text
+        .split(',')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+
+    try {
+      if (existing == null) {
+        await appState.addTrackingTarget(
+          path: pathCtrl.text.trim(),
+          isDirectory: isDir,
+          excludePatterns: patterns,
+        );
+      } else {
+        await appState.updateTrackingTarget(
+          targetId: existing.id,
+          path: pathCtrl.text.trim(),
+          isDirectory: isDir,
+          excludePatterns: patterns,
+        );
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              existing == null
+                  ? 'Tracking target added and scanned.'
+                  : 'Tracking configuration updated and re-indexed.',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to update tracking target: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _createManualSnapshot() async {
     final msgController = TextEditingController();
     final descController = TextEditingController();
     var opType = OperationType.normalSave;
@@ -37,7 +190,7 @@ class TrackingScreen extends StatelessWidget {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setState) => AlertDialog(
+        builder: (ctx, setDialogState) => AlertDialog(
           title: const Text('Create Snapshot'),
           content: SizedBox(
             width: 440,
@@ -67,7 +220,7 @@ class TrackingScreen extends StatelessWidget {
                       )
                       .toList(),
                   onChanged: (v) {
-                    if (v != null) setState(() => opType = v);
+                    if (v != null) setDialogState(() => opType = v);
                   },
                 ),
                 const SizedBox(height: 12),
@@ -103,7 +256,7 @@ class TrackingScreen extends StatelessWidget {
         annotationDescription: descController.text,
         provenance: 'Manual UI Snapshot',
       );
-      if (context.mounted) {
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Snapshot created.')),
         );
@@ -122,7 +275,13 @@ class TrackingScreen extends StatelessWidget {
       );
     }
 
-    final files = appState.trackedFiles;
+    final targets = appState.trackingTargets;
+    final files = appState.trackedFiles.where((f) {
+      if (_search.isEmpty) return true;
+      final q = _search.toLowerCase();
+      return f.fileName.toLowerCase().contains(q) ||
+          f.originalPath.toLowerCase().contains(q);
+    }).toList();
 
     return Column(
       children: [
@@ -160,128 +319,221 @@ class TrackingScreen extends StatelessWidget {
               ),
               const SizedBox(width: 8),
               OutlinedButton.icon(
+                icon: const Icon(Icons.create_new_folder_outlined, size: 18),
+                label: const Text('Track Folder'),
+                onPressed: _addFolder,
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
                 icon: const Icon(Icons.add, size: 18),
                 label: const Text('Track Files'),
-                onPressed: () => _addFiles(context),
+                onPressed: _addFiles,
               ),
               const SizedBox(width: 8),
               FilledButton.icon(
                 icon: const Icon(Icons.camera_alt_outlined, size: 18),
                 label: const Text('Create Snapshot'),
-                onPressed: () => _createManualSnapshot(context),
+                onPressed: _createManualSnapshot,
               ),
             ],
           ),
         ),
         const Divider(height: 1),
         Expanded(
-          child: files.isEmpty
-              ? Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.folder_open,
-                        size: 52,
-                        color: Colors.grey.shade600,
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              if (targets.isNotEmpty) ...[
+                Text(
+                  'Tracking Rules & Targets (${targets.length})',
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: AppTheme.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                for (final t in targets) ...[
+                  Card(
+                    child: ListTile(
+                      leading: Icon(
+                        t.isDirectory
+                            ? Icons.folder_outlined
+                            : Icons.description_outlined,
+                        color: AppTheme.accentPrimary,
                       ),
-                      const SizedBox(height: 10),
-                      Text(
-                        'No files are currently tracked for ${game.name}.',
-                        style: TextStyle(color: Colors.grey.shade400),
+                      title: Text(
+                        t.path,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
-                      const SizedBox(height: 12),
-                      FilledButton.icon(
-                        icon: const Icon(Icons.add),
-                        label: const Text('Select Save Files to Track'),
-                        onPressed: () => _addFiles(context),
+                      subtitle: Text(
+                        '${t.isDirectory ? "Recursive Folder" : "Single File"} • '
+                        'Excludes: ${t.excludePatterns.isEmpty ? "None" : t.excludePatterns.join(", ")}',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: AppTheme.textSecondary,
+                        ),
                       ),
-                    ],
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            icon: const Icon(Icons.edit_outlined, size: 18),
+                            tooltip: 'Edit Target & Exclusions',
+                            onPressed: () => _openTargetEditor(existing: t),
+                          ),
+                          IconButton(
+                            icon: const Icon(
+                              Icons.delete_outline,
+                              size: 18,
+                              color: AppTheme.statusError,
+                            ),
+                            tooltip: 'Remove Target',
+                            onPressed: () =>
+                                appState.removeTrackingTarget(t.id),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                ],
+                const SizedBox(height: 14),
+              ],
+              Row(
+                children: [
+                  Text(
+                    'Indexed Tracked Files (${files.length})',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                  const Spacer(),
+                  SizedBox(
+                    width: 240,
+                    child: TextField(
+                      decoration: const InputDecoration(
+                        prefixIcon: Icon(Icons.search, size: 16),
+                        hintText: 'Filter tracked files...',
+                      ),
+                      onChanged: (v) => setState(() => _search = v),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              if (files.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 40),
+                  child: Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.folder_open,
+                          size: 52,
+                          color: Colors.grey.shade600,
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          'No files are currently tracked for ${game.name}.',
+                          style: TextStyle(color: Colors.grey.shade400),
+                        ),
+                        const SizedBox(height: 12),
+                        FilledButton.icon(
+                          icon: const Icon(Icons.create_new_folder_outlined),
+                          label: const Text('Track Folder or Files'),
+                          onPressed: _addFolder,
+                        ),
+                      ],
+                    ),
                   ),
                 )
-              : ListView.separated(
-                  padding: const EdgeInsets.all(16),
-                  itemCount: files.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 8),
-                  itemBuilder: (context, index) {
-                    final f = files[index];
-                    final statusColor = switch (f.status) {
-                      TrackedFileStatus.clean => AppTheme.statusClean,
-                      TrackedFileStatus.modified => AppTheme.statusPending,
-                      TrackedFileStatus.newFile => AppTheme.accentSecondary,
-                      TrackedFileStatus.missing => AppTheme.statusError,
-                      TrackedFileStatus.locked => AppTheme.statusError,
-                    };
-
-                    return Card(
-                      child: ListTile(
-                        leading: Icon(
-                          Icons.insert_drive_file_outlined,
-                          color: statusColor,
-                        ),
-                        title: Row(
-                          children: [
-                            Text(
-                              f.fileName,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: statusColor.withValues(alpha: 0.16),
-                                borderRadius: BorderRadius.circular(4),
-                                border: Border.all(color: statusColor),
-                              ),
-                              child: Text(
-                                f.status.displayName,
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w600,
-                                  color: statusColor,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        subtitle: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const SizedBox(height: 2),
-                            Text(
-                              f.originalPath,
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: Colors.grey.shade400,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              'SHA-256: ${f.sha256Hash.substring(0, 16)}... • ${_formatBytes(f.fileSize)} • Modified: ${DateFormat.yMd().add_Hms().format(f.lastModified.toLocal())}',
-                              style: TextStyle(
-                                fontFamily: 'monospace',
-                                fontSize: 11,
-                                color: Colors.grey.shade500,
-                              ),
-                            ),
-                          ],
-                        ),
-                        trailing: IconButton(
-                          icon: const Icon(Icons.close, size: 18),
-                          tooltip: 'Stop Tracking File',
-                          onPressed: () => appState.removeTrackedFile(f.id),
-                        ),
-                      ),
-                    );
-                  },
-                ),
+              else
+                for (final f in files) ...[
+                  _buildFileCard(f),
+                  const SizedBox(height: 8),
+                ],
+            ],
+          ),
         ),
       ],
+    );
+  }
+
+  Widget _buildFileCard(TrackedFile f) {
+    final statusColor = switch (f.status) {
+      TrackedFileStatus.clean => AppTheme.statusClean,
+      TrackedFileStatus.modified => AppTheme.statusPending,
+      TrackedFileStatus.newFile => AppTheme.accentSecondary,
+      TrackedFileStatus.missing => AppTheme.statusError,
+      TrackedFileStatus.locked => AppTheme.statusError,
+    };
+
+    return Card(
+      child: ListTile(
+        leading: Icon(
+          Icons.insert_drive_file_outlined,
+          color: statusColor,
+        ),
+        title: Row(
+          children: [
+            Flexible(
+              child: Text(
+                f.fileName,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(
+                color: statusColor.withValues(alpha: 0.16),
+                borderRadius: BorderRadius.circular(4),
+                border: Border.all(color: statusColor),
+              ),
+              child: Text(
+                f.status.displayName,
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w600,
+                  color: statusColor,
+                ),
+              ),
+            ),
+          ],
+        ),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const SizedBox(height: 2),
+            Text(
+              f.originalPath,
+              style: TextStyle(fontSize: 11, color: Colors.grey.shade400),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              'SHA-256: ${f.sha256Hash.substring(0, 16)}... • ${_formatBytes(f.fileSize)} • Modified: ${DateFormat.yMd().add_Hms().format(f.lastModified.toLocal())}',
+              style: TextStyle(
+                fontFamily: 'monospace',
+                fontSize: 11,
+                color: Colors.grey.shade500,
+              ),
+            ),
+          ],
+        ),
+        trailing: IconButton(
+          icon: const Icon(Icons.close, size: 18),
+          tooltip: 'Stop Tracking File',
+          onPressed: () => appState.removeTrackedFile(f.id),
+        ),
+      ),
     );
   }
 

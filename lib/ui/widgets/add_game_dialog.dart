@@ -1,6 +1,9 @@
+import 'dart:io';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
+import '../../domain/models/game.dart';
 import '../../services/app_state.dart';
 import '../../services/steam_discovery_service.dart';
 import '../theme/app_theme.dart';
@@ -24,13 +27,24 @@ class _AddGameDialogState extends State<AddGameDialog>
   String _steamFilter = '';
   SteamDiscoveredGame? _selectedSteamGame;
 
-  // Manual addition state
+  // Manual / Non-Steam addition state
   final _nameController = TextEditingController();
   final _installDirController = TextEditingController();
   final _exeController = TextEditingController();
+  final _excludeController = TextEditingController();
+  GameProviderType _manualProvider = GameProviderType.manual;
+  GamePlatform _manualPlatform = Platform.isMacOS
+      ? GamePlatform.macos
+      : Platform.isLinux
+          ? GamePlatform.linux
+          : Platform.isAndroid
+              ? GamePlatform.android
+              : GamePlatform.windows;
+  String? _coverImagePath;
 
-  // Initial tracked files (optional, explicit user selection)
+  // Initial tracked files & folders (optional, explicit user selection)
   final List<String> _initialFiles = [];
+  final List<String> _initialFolders = [];
   bool _submitting = false;
   String? _error;
 
@@ -104,11 +118,21 @@ class _AddGameDialogState extends State<AddGameDialog>
           });
           return;
         }
+        final excludes = _excludeController.text
+            .split(',')
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty)
+            .toList();
         await widget.appState.addManualGame(
           name: name,
+          provider: _manualProvider,
+          platform: _manualPlatform,
           installDir: _installDirController.text,
           executablePath: _exeController.text,
+          coverImagePath: _coverImagePath,
           initialFilePaths: _initialFiles,
+          initialFolderPaths: _initialFolders,
+          initialExcludePatterns: excludes,
         );
       }
       if (mounted) Navigator.of(context).pop(true);
@@ -128,6 +152,7 @@ class _AddGameDialogState extends State<AddGameDialog>
     _nameController.dispose();
     _installDirController.dispose();
     _exeController.dispose();
+    _excludeController.dispose();
     super.dispose();
   }
 
@@ -348,27 +373,69 @@ class _AddGameDialogState extends State<AddGameDialog>
   }
 
   Widget _buildManualTab() {
-    return Padding(
+    return SingleChildScrollView(
       padding: const EdgeInsets.all(20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          TextField(
-            controller: _nameController,
-            decoration: const InputDecoration(
-              labelText: 'Game Name *',
-              hintText: 'e.g. Hollow Knight',
-            ),
+          Row(
+            children: [
+              Expanded(
+                flex: 3,
+                child: TextField(
+                  controller: _nameController,
+                  decoration: const InputDecoration(
+                    labelText: 'Game / Entry Name *',
+                    hintText: 'e.g. Hollow Knight, Super Metroid ROMs',
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                flex: 2,
+                child: DropdownButtonFormField<GameProviderType>(
+                  initialValue: _manualProvider,
+                  decoration: const InputDecoration(labelText: 'Source'),
+                  items: GameProviderType.values
+                      .where((p) => p != GameProviderType.steam)
+                      .map((p) => DropdownMenuItem(
+                            value: p,
+                            child: Text(p.displayName),
+                          ))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setState(() => _manualProvider = v);
+                  },
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                flex: 2,
+                child: DropdownButtonFormField<GamePlatform>(
+                  initialValue: _manualPlatform,
+                  decoration: const InputDecoration(labelText: 'Platform'),
+                  items: GamePlatform.values
+                      .map((pl) => DropdownMenuItem(
+                            value: pl,
+                            child: Text(pl.displayName),
+                          ))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setState(() => _manualPlatform = v);
+                  },
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
           Row(
             children: [
               Expanded(
                 child: TextField(
                   controller: _installDirController,
                   decoration: const InputDecoration(
-                    labelText: 'Installation Directory (Optional)',
-                    hintText: r'C:\Games\Hollow Knight',
+                    labelText: 'Installation / ROM Directory (Optional)',
+                    hintText: r'C:\Games\Hollow Knight or ~/ROMs/SNES',
                   ),
                 ),
               ),
@@ -376,13 +443,51 @@ class _AddGameDialogState extends State<AddGameDialog>
               OutlinedButton(
                 onPressed: () async {
                   final dir = await FilePicker.getDirectoryPath();
-                  if (dir != null) _installDirController.text = dir;
+                  if (dir != null) {
+                    setState(() {
+                      _installDirController.text = dir;
+                    });
+                  }
                 },
                 child: const Text('Browse'),
               ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.create_new_folder_outlined, size: 16),
+                label: const Text('Track Folder'),
+                onPressed: () async {
+                  final dir = await FilePicker.getDirectoryPath();
+                  if (dir != null && !_initialFolders.contains(dir)) {
+                    setState(() => _initialFolders.add(dir));
+                  }
+                },
+              ),
             ],
           ),
-          const SizedBox(height: 14),
+          if (_initialFolders.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: _initialFolders
+                  .map((dir) => InputChip(
+                        avatar: const Icon(Icons.folder, size: 14),
+                        label: Text(dir, style: const TextStyle(fontSize: 11)),
+                        onDeleted: () =>
+                            setState(() => _initialFolders.remove(dir)),
+                      ))
+                  .toList(),
+            ),
+          ],
+          const SizedBox(height: 12),
+          TextField(
+            controller: _excludeController,
+            decoration: const InputDecoration(
+              labelText: 'Initial Exclusion Patterns (Optional, comma-separated)',
+              hintText: '*.tmp, *.bak, cache/, logs/',
+            ),
+          ),
+          const SizedBox(height: 12),
           Row(
             children: [
               Expanded(
@@ -399,7 +504,7 @@ class _AddGameDialogState extends State<AddGameDialog>
                 onPressed: () async {
                   final files = await FilePicker.pickFiles(
                     type: FileType.custom,
-                    allowedExtensions: ['exe', 'bat', 'cmd'],
+                    allowedExtensions: ['exe', 'bat', 'cmd', 'app', 'sh'],
                   );
                   if (files.isNotEmpty && files.first.path != null) {
                     _exeController.text = files.first.path!;
@@ -407,6 +512,35 @@ class _AddGameDialogState extends State<AddGameDialog>
                 },
                 child: const Text('Browse'),
               ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              OutlinedButton.icon(
+                icon: const Icon(Icons.image_outlined, size: 16),
+                label: Text(
+                  _coverImagePath == null
+                      ? 'Select Cover Thumbnail (Optional)'
+                      : 'Change Thumbnail',
+                ),
+                onPressed: () async {
+                  final files = await FilePicker.pickFiles(type: FileType.image);
+                  if (files.isNotEmpty && files.first.path != null) {
+                    setState(() => _coverImagePath = files.first.path);
+                  }
+                },
+              ),
+              if (_coverImagePath != null) ...[
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _coverImagePath!,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11, color: AppTheme.textMuted),
+                  ),
+                ),
+              ],
             ],
           ),
         ],

@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
 
 import '../domain/models/game.dart';
@@ -87,28 +90,41 @@ class GameLibraryService {
     return (game: game, repository: null);
   }
 
-  /// Adds a game manually when discovery is unavailable or for non-Steam games.
+  /// Adds a game manually when discovery is unavailable or for non-Steam games
+  /// (GOG, Epic, itch.io, Emulator / ROMs, Standalone PC, arbitrary folders).
   Future<({Game game, GameRepository? repository})> addManualGame({
     required String name,
+    GameProviderType provider = GameProviderType.manual,
+    GamePlatform? platform,
+    String? providerId,
     String? installDir,
     String? executablePath,
     String? coverImagePath,
     bool initializeRepo = true,
     List<String> initialFilePaths = const [],
+    List<String> initialFolderPaths = const [],
+    List<String> initialExcludePatterns = const [],
     String author = 'Player',
   }) async {
     final id = _uuid.v4();
+    final trimmedInstallDir =
+        installDir?.trim().isEmpty == true ? null : installDir?.trim();
+    final resolvedCover = (coverImagePath != null && coverImagePath.isNotEmpty)
+        ? coverImagePath
+        : await detectCoverImage(trimmedInstallDir);
+    final resolvedPlatform = platform ?? _currentPlatform();
+
     final game = Game(
       id: id,
       name: name.trim(),
-      coverImagePath: coverImagePath,
-      provider: GameProviderType.manual,
-      providerId: id,
-      installDir: installDir?.trim().isEmpty == true ? null : installDir?.trim(),
+      coverImagePath: resolvedCover,
+      provider: provider,
+      providerId: providerId?.trim().isNotEmpty == true ? providerId!.trim() : id,
+      installDir: trimmedInstallDir,
       executablePath: executablePath?.trim().isEmpty == true
           ? null
           : executablePath?.trim(),
-      platform: GamePlatform.windows,
+      platform: resolvedPlatform,
       repositoryStatus: RepositoryStatus.none,
       createdAt: DateTime.now().toUtc(),
     );
@@ -121,11 +137,70 @@ class GameLibraryService {
         initialFilePaths: initialFilePaths,
         author: author,
       );
+      for (final folderPath in initialFolderPaths) {
+        await _versionEngine.addTrackingTarget(
+          repositoryId: init.repository.id,
+          path: folderPath,
+          isDirectory: true,
+          excludePatterns: initialExcludePatterns,
+        );
+      }
       final updatedGame = (await _gameDao.getGameById(game.id)) ?? game;
       return (game: updatedGame, repository: init.repository);
     }
 
     return (game: game, repository: null);
+  }
+
+  /// Copies a user-selected cover image into `artwork/` and updates the game.
+  Future<Game> updateCoverImage(Game game, String sourceImagePath) async {
+    final src = File(sourceImagePath);
+    if (!await src.exists()) {
+      return game;
+    }
+    await _layout.artworkDir.create(recursive: true);
+    final ext = p.extension(sourceImagePath);
+    final destPath = p.join(_layout.artworkDir.path, 'cover_${game.id}$ext');
+    await src.copy(destPath);
+    final updated = game.copyWith(coverImagePath: destPath);
+    await _gameDao.updateGame(updated);
+    return updated;
+  }
+
+  /// Best-effort detection of common cover/thumbnail image files inside [dirPath].
+  Future<String?> detectCoverImage(String? dirPath) async {
+    if (dirPath == null || dirPath.isEmpty) return null;
+    final dir = Directory(dirPath);
+    if (!await dir.exists()) return null;
+
+    const candidates = [
+      'cover.jpg',
+      'cover.jpeg',
+      'cover.png',
+      'cover.webp',
+      'poster.jpg',
+      'poster.png',
+      'folder.jpg',
+      'folder.png',
+      'thumbnail.png',
+      'thumbnail.jpg',
+      'boxart.png',
+      'boxart.jpg',
+      'icon.png',
+    ];
+    for (final name in candidates) {
+      final f = File(p.join(dirPath, name));
+      if (await f.exists()) return f.path;
+    }
+    return null;
+  }
+
+  static GamePlatform _currentPlatform() {
+    if (Platform.isWindows) return GamePlatform.windows;
+    if (Platform.isMacOS) return GamePlatform.macos;
+    if (Platform.isLinux) return GamePlatform.linux;
+    if (Platform.isAndroid) return GamePlatform.android;
+    return GamePlatform.other;
   }
 
   Future<GameRepository> ensureRepositoryInitialized(

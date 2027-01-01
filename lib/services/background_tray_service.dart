@@ -5,9 +5,9 @@ import 'package:window_manager/legacy.dart';
 
 import 'app_state.dart';
 
-/// Manages Windows desktop background execution, taskbar minimization,
-/// and system tray integration so [FileTrackerService] continues monitoring
-/// game files when the window is minimized or closed to the tray.
+/// Manages desktop (Windows, macOS, Linux) background execution, window
+/// minimization, and system tray integration so [FileTrackerService] continues
+/// monitoring game files when the window is minimized or closed to the tray.
 class BackgroundTrayService with WindowListener, TrayListener {
   final AppState _appState;
   bool _initialized = false;
@@ -17,15 +17,20 @@ class BackgroundTrayService with WindowListener, TrayListener {
 
   BackgroundTrayService(this._appState);
 
+  static bool get isSupportedPlatform =>
+      Platform.isWindows || Platform.isMacOS || Platform.isLinux;
+
   Future<void> initialize() async {
-    if (_initialized || !Platform.isWindows) return;
+    if (_initialized || !isSupportedPlatform) return;
 
     await windowManager.ensureInitialized();
     windowManager.addListener(this);
     await windowManager.setPreventClose(runInBackgroundOnClose);
 
     trayManager.addListener(this);
-    await trayManager.setIcon('assets/app_icon.ico');
+    if (Platform.isWindows) {
+      await trayManager.setIcon('assets/app_icon.ico');
+    }
     await trayManager.setToolTip('File Stalker — Game Save Versioning');
     await _rebuildTrayMenu();
 

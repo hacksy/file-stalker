@@ -8,9 +8,12 @@ import '../domain/exceptions/vault_exceptions.dart';
 import '../domain/models/annotation.dart';
 import '../domain/models/game.dart';
 import '../domain/models/tracked_file.dart';
+import '../domain/models/tracking_target.dart';
+import '../domain/models/trigger_rule.dart';
 import '../persistence/game_dao.dart';
 import '../persistence/object_store.dart';
 import '../persistence/repository_dao.dart';
+import 'pattern_matcher.dart';
 import 'version_engine.dart';
 
 class TrackerEvent {
@@ -38,11 +41,15 @@ class FileTrackerService {
   bool autoSnapshotEnabled;
   String defaultAuthor;
 
+  /// Minimum interval rule (defaults to 10 seconds per requirement #7).
+  TriggerRule minIntervalRule;
+
   final Map<String, StreamSubscription<WatchEvent>> _dirSubscriptions = {};
   final Map<String, Set<String>> _watchedDirToRepoIds = {};
   final Map<String, Timer> _checkTimers = {};
   final Map<String, Timer> _autoSnapshotTimers = {};
   final Set<String> _snapshotInFlight = {};
+  final Map<String, DateTime> _lastAutoSnapshotAt = {};
 
   final _eventsController = StreamController<TrackerEvent>.broadcast();
   Stream<TrackerEvent> get events => _eventsController.stream;
@@ -52,12 +59,15 @@ class FileTrackerService {
     required RepositoryDao repoDao,
     required VersionEngine versionEngine,
     this.stabilityDelay = const Duration(milliseconds: 350),
-    this.autoSnapshotDebounce = const Duration(seconds: 2),
+    this.autoSnapshotDebounce =
+        const Duration(seconds: TriggerRule.defaultIntervalSeconds),
     this.autoSnapshotEnabled = true,
     this.defaultAuthor = 'Player',
+    TriggerRule? minIntervalRule,
   })  : _gameDao = gameDao,
         _repoDao = repoDao,
-        _versionEngine = versionEngine;
+        _versionEngine = versionEngine,
+        minIntervalRule = minIntervalRule ?? TriggerRule.defaultMinInterval();
 
   /// Starts watching parent directories for all repositories that have tracked files.
   Future<void> startAll() async {
@@ -68,9 +78,10 @@ class FileTrackerService {
   }
 
   /// Synchronizes directory watchers for [repositoryId] with its current
-  /// list of tracked files.
+  /// list of tracked files and recursive folder tracking targets.
   Future<void> syncWatchesForRepository(String repositoryId) async {
     final tracked = await _repoDao.getTrackedFiles(repositoryId);
+    final targets = await _repoDao.getTrackingTargets(repositoryId);
 
     // Remove this repo from all directory mappings first.
     for (final entry in _watchedDirToRepoIds.entries.toList()) {
@@ -81,22 +92,33 @@ class FileTrackerService {
       }
     }
 
+    final dirsToWatch = <String>{};
     for (final tf in tracked) {
-      final parentDir = p.normalize(p.dirname(tf.originalPath)).toLowerCase();
-      final repos = _watchedDirToRepoIds.putIfAbsent(parentDir, () => <String>{});
+      dirsToWatch.add(p.normalize(p.dirname(tf.originalPath)));
+    }
+    for (final target in targets) {
+      dirsToWatch.add(
+        p.normalize(target.isDirectory ? target.path : p.dirname(target.path)),
+      );
+    }
+
+    for (final dirPath in dirsToWatch) {
+      final normalizedKey = dirPath.toLowerCase();
+      final repos =
+          _watchedDirToRepoIds.putIfAbsent(normalizedKey, () => <String>{});
       repos.add(repositoryId);
 
-      if (!_dirSubscriptions.containsKey(parentDir)) {
-        final dir = Directory(p.dirname(tf.originalPath));
+      if (!_dirSubscriptions.containsKey(normalizedKey)) {
+        final dir = Directory(dirPath);
         if (await dir.exists()) {
           final watcher = DirectoryWatcher(dir.path);
           final sub = watcher.events.listen(
-            (event) => _onDirectoryEvent(parentDir, event),
+            (event) => _onDirectoryEvent(normalizedKey, event),
             onError: (Object err) {
               // Handle unavailable drives or deleted directories gracefully.
             },
           );
-          _dirSubscriptions[parentDir] = sub;
+          _dirSubscriptions[normalizedKey] = sub;
         }
       }
     }
@@ -125,12 +147,18 @@ class FileTrackerService {
   }) async {
     if (_snapshotInFlight.contains(repositoryId)) return;
 
+    final targets = await _repoDao.getTrackingTargets(repositoryId);
     final tracked = await _repoDao.getTrackedFiles(repositoryId);
+
     if (changedPath != null) {
-      final isTrackedPath = tracked.any(
+      final matchesTrackedFile = tracked.any(
         (tf) => p.normalize(tf.originalPath).toLowerCase() == changedPath,
       );
-      if (!isTrackedPath) return;
+      final matchesNonExcludedTarget = _matchesAnyNonExcludedTarget(
+        changedPath: changedPath,
+        targets: targets,
+      );
+      if (!matchesTrackedFile && !matchesNonExcludedTarget) return;
     }
 
     final hasChanges = await refreshRepository(repositoryId);
@@ -139,15 +167,64 @@ class FileTrackerService {
     }
   }
 
+  bool _matchesAnyNonExcludedTarget({
+    required String changedPath,
+    required List<TrackingTarget> targets,
+  }) {
+    for (final target in targets) {
+      final targetNorm = p.normalize(target.path).toLowerCase();
+      if (target.isDirectory) {
+        if (p.isWithin(targetNorm, changedPath)) {
+          final relPath = p.relative(changedPath, from: targetNorm);
+          if (!PatternMatcher.isExcluded(
+            relativePath: relPath,
+            patterns: target.excludePatterns,
+          )) {
+            return true;
+          }
+        }
+      } else if (changedPath == targetNorm) {
+        if (!PatternMatcher.isExcluded(
+          relativePath: p.basename(changedPath),
+          patterns: target.excludePatterns,
+        )) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   void _scheduleAutoSnapshot(String repositoryId) {
     _autoSnapshotTimers[repositoryId]?.cancel();
-    _autoSnapshotTimers[repositoryId] = Timer(autoSnapshotDebounce, () async {
+    var delay = autoSnapshotDebounce;
+
+    // Enforce trigger rule minimum interval between auto-snapshots.
+    final now = DateTime.now().toUtc();
+    final last = _lastAutoSnapshotAt[repositoryId];
+    if (minIntervalRule.enabled && last != null) {
+      final elapsed = now.difference(last);
+      final remaining = minIntervalRule.duration - elapsed;
+      if (remaining > delay) {
+        delay = remaining;
+      }
+    }
+
+    _autoSnapshotTimers[repositoryId] = Timer(delay, () async {
       await _executeAutoSnapshot(repositoryId);
     });
   }
 
   Future<void> _executeAutoSnapshot(String repositoryId) async {
     if (_snapshotInFlight.contains(repositoryId)) return;
+
+    final now = DateTime.now().toUtc();
+    final last = _lastAutoSnapshotAt[repositoryId];
+    if (!minIntervalRule.allowsSnapshot(lastSnapshotAt: last, now: now)) {
+      _scheduleAutoSnapshot(repositoryId);
+      return;
+    }
+
     _snapshotInFlight.add(repositoryId);
     try {
       // Recheck right before snapshotting to avoid redundant snapshots.
@@ -162,6 +239,7 @@ class FileTrackerService {
         annotationDescription: 'Automatic snapshot triggered by file change',
         provenance: 'FileTrackerService',
       );
+      _lastAutoSnapshotAt[repositoryId] = DateTime.now().toUtc();
       _eventsController.add(TrackerEvent(
         repositoryId: repositoryId,
         message: 'Automatic snapshot created',
@@ -177,15 +255,23 @@ class FileTrackerService {
     }
   }
 
-  /// Manually refreshes all tracked files in [repositoryId]:
-  /// checks existence, waits for stability, computes SHA-256 hashes,
-  /// compares against the latest snapshot, and updates DB statuses.
+  /// Manually refreshes all tracked files and recursive directory targets in
+  /// [repositoryId]: discovers new files inside tracked folders (respecting
+  /// exclusion rules), checks existence, waits for stability, computes SHA-256
+  /// hashes, compares against the latest snapshot, and updates DB statuses.
   ///
   /// Returns `true` if the repository has pending changes compared to the
   /// current branch's head snapshot.
   Future<bool> refreshRepository(String repositoryId) async {
     final repo = await _repoDao.getRepositoryById(repositoryId);
     if (repo == null) return false;
+
+    // Rescan recursive directory targets first so newly added/removed files
+    // inside tracked folder trees are reflected immediately.
+    final targets = await _repoDao.getTrackingTargets(repo.id);
+    if (targets.isNotEmpty) {
+      await _versionEngine.rescanTrackingTargets(repo.id);
+    }
 
     final branch = await _repoDao.getBranch(repo.id, repo.currentBranch);
     final headSnap = branch != null

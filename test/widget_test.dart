@@ -23,6 +23,7 @@ void main() {
     expect(find.text('Library'), findsOneWidget);
     expect(find.text('History'), findsOneWidget);
     expect(find.text('Tracking'), findsOneWidget);
+    expect(find.text('Patterns'), findsOneWidget);
     expect(find.text('Settings'), findsOneWidget);
 
     await tester.runAsync(() async {

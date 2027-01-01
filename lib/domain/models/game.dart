@@ -4,8 +4,12 @@
 /// define how file versioning works.
 enum GameProviderType {
   steam('steam', 'Steam'),
+  gog('gog', 'GOG'),
+  epic('epic', 'Epic Games'),
+  itch('itch', 'itch.io'),
+  emulator('emulator', 'Emulator / ROMs'),
+  standalone('standalone', 'Standalone PC'),
   manual('manual', 'Manual'),
-  emulator('emulator', 'Emulator'),
   other('other', 'Other');
 
   final String id;
@@ -23,6 +27,9 @@ enum GameProviderType {
 
 enum GamePlatform {
   windows('windows', 'Windows'),
+  macos('macos', 'macOS'),
+  linux('linux', 'Linux'),
+  android('android', 'Android'),
   other('other', 'Other');
 
   final String id;
@@ -33,7 +40,7 @@ enum GamePlatform {
   static GamePlatform fromId(String id) {
     return GamePlatform.values.firstWhere(
       (e) => e.id == id,
-      orElse: () => GamePlatform.windows,
+      orElse: () => GamePlatform.other,
     );
   }
 }

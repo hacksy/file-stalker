@@ -34,14 +34,18 @@ class DatabaseHelper {
       }
     }
 
-    _database = await databaseFactoryFfi.openDatabase(
+    final isDesktop =
+        Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+    final factory = isDesktop ? databaseFactoryFfi : databaseFactory;
+    _database = await factory.openDatabase(
       dbPath,
       options: OpenDatabaseOptions(
-        version: 1,
+        version: 2,
         onConfigure: (db) async {
           await db.execute('PRAGMA foreign_keys = ON');
         },
         onCreate: _onCreate,
+        onUpgrade: _onUpgrade,
       ),
     );
     return _database!;
@@ -130,6 +134,8 @@ class DatabaseHelper {
         repository_id TEXT NOT NULL,
         name TEXT NOT NULL,
         head_snapshot_id TEXT NOT NULL,
+        target_dir TEXT,
+        description TEXT,
         created_at TEXT NOT NULL,
         PRIMARY KEY (repository_id, name),
         FOREIGN KEY (repository_id) REFERENCES repositories(id) ON DELETE CASCADE
@@ -149,6 +155,71 @@ class DatabaseHelper {
         FOREIGN KEY (snapshot_id) REFERENCES snapshots(id) ON DELETE CASCADE
       )
     ''');
+
+    await _createV2Tables(db);
+  }
+
+  Future<void> _createV2Tables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS tracking_targets (
+        id TEXT PRIMARY KEY,
+        repository_id TEXT NOT NULL,
+        path TEXT NOT NULL,
+        is_directory INTEGER NOT NULL DEFAULT 0,
+        exclude_patterns TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE(repository_id, path),
+        FOREIGN KEY (repository_id) REFERENCES repositories(id) ON DELETE CASCADE
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS trigger_rules (
+        id TEXT PRIMARY KEY,
+        repository_id TEXT,
+        type TEXT NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 1,
+        config TEXT NOT NULL DEFAULT '{}',
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (repository_id) REFERENCES repositories(id) ON DELETE CASCADE
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS game_patterns (
+        id TEXT PRIMARY KEY,
+        game_name TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        platform_tags TEXT NOT NULL DEFAULT '[]',
+        path_template TEXT NOT NULL,
+        is_directory INTEGER NOT NULL DEFAULT 1,
+        exclude_patterns TEXT NOT NULL DEFAULT '[]',
+        description TEXT,
+        is_built_in INTEGER NOT NULL DEFAULT 0
+      )
+    ''');
+  }
+
+  Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
+    if (oldVersion < 2) {
+      await _tryAddColumn(db, 'branches', 'target_dir', 'TEXT');
+      await _tryAddColumn(db, 'branches', 'description', 'TEXT');
+      await _createV2Tables(db);
+    }
+  }
+
+  Future<void> _tryAddColumn(
+    Database db,
+    String table,
+    String column,
+    String typeDef,
+  ) async {
+    final cols = await db.rawQuery('PRAGMA table_info($table)');
+    final exists = cols.any((c) => c['name'] == column);
+    if (!exists) {
+      await db.execute('ALTER TABLE $table ADD COLUMN $column $typeDef');
+    }
   }
 
   Future<void> close() async {

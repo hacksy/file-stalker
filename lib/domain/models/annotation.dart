@@ -43,6 +43,26 @@ class SnapshotAnnotation {
     this.additionalContext,
   });
 
+  SnapshotAnnotation copyWith({
+    String? description,
+    String? author,
+    OperationType? operationType,
+    DateTime? timestamp,
+    String? provenance,
+    bool clearProvenance = false,
+    Map<String, dynamic>? additionalContext,
+  }) =>
+      SnapshotAnnotation(
+        id: id,
+        snapshotId: snapshotId,
+        description: description ?? this.description,
+        author: author ?? this.author,
+        operationType: operationType ?? this.operationType,
+        timestamp: timestamp ?? this.timestamp,
+        provenance: clearProvenance ? null : (provenance ?? this.provenance),
+        additionalContext: additionalContext ?? this.additionalContext,
+      );
+
   Map<String, dynamic> toMap() => {
         'id': id,
         'snapshot_id': snapshotId,

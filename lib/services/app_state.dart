@@ -8,16 +8,21 @@ import 'package:path_provider/path_provider.dart';
 import '../domain/models/annotation.dart';
 import '../domain/models/branch.dart';
 import '../domain/models/game.dart';
+import '../domain/models/game_pattern.dart';
 import '../domain/models/repository.dart';
 import '../domain/models/snapshot.dart';
 import '../domain/models/tracked_file.dart';
+import '../domain/models/tracking_target.dart';
+import '../domain/models/trigger_rule.dart';
 import '../persistence/database_helper.dart';
 import '../persistence/game_dao.dart';
 import '../persistence/repository_dao.dart';
 import '../persistence/repository_layout.dart';
 import 'background_tray_service.dart';
+import 'export_service.dart';
 import 'file_tracker_service.dart';
 import 'game_library_service.dart';
+import 'pattern_matcher.dart';
 import 'steam_discovery_service.dart';
 import 'version_engine.dart';
 
@@ -32,6 +37,7 @@ class AppState extends ChangeNotifier {
   late final SteamDiscoveryService steamDiscovery;
   late final GameLibraryService libraryService;
   late final FileTrackerService fileTracker;
+  late final ExportService exportService;
 
   StreamSubscription<TrackerEvent>? _trackerSub;
 
@@ -43,13 +49,16 @@ class AppState extends ChangeNotifier {
   Game? selectedGame;
   GameRepository? selectedRepository;
   List<TrackedFile> trackedFiles = [];
+  List<TrackingTarget> trackingTargets = [];
   List<Snapshot> snapshots = [];
   List<Branch> branches = [];
+  List<GamePatternDefinition> gamePatterns = [];
+  TriggerRule minIntervalRule = TriggerRule.defaultMinInterval();
   bool hasPendingChanges = false;
 
   String authorName = 'Player';
   bool autoSnapshotEnabled = true;
-  int autoSnapshotDebounceSeconds = 2;
+  int autoSnapshotDebounceSeconds = TriggerRule.defaultIntervalSeconds;
   bool runInBackgroundOnClose = true;
   bool minimizeToTray = false;
   BackgroundTrayService? trayService;
@@ -94,7 +103,12 @@ class AppState extends ChangeNotifier {
       autoSnapshotEnabled: autoSnapshotEnabled,
       autoSnapshotDebounce: Duration(seconds: autoSnapshotDebounceSeconds),
       defaultAuthor: authorName,
+      minIntervalRule: minIntervalRule,
     );
+    exportService = ExportService(layout);
+
+    await repoDao.seedBuiltInGamePatterns();
+    await _loadGlobalConfig();
 
     _trackerSub = fileTracker.events.listen((event) async {
       if (event.message != null) {
@@ -113,7 +127,7 @@ class AppState extends ChangeNotifier {
     }
     await fileTracker.startAll();
 
-    if (enableDesktopTray && Platform.isWindows) {
+    if (enableDesktopTray && BackgroundTrayService.isSupportedPlatform) {
       trayService = BackgroundTrayService(this)
         ..runInBackgroundOnClose = runInBackgroundOnClose
         ..minimizeToTray = minimizeToTray;
@@ -141,10 +155,30 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> _loadGlobalConfig() async {
+    gamePatterns = await repoDao.getAllGamePatterns();
+    final rules = await repoDao.getTriggerRules();
+    final storedMinInterval = rules
+        .where((r) => r.type == TriggerRuleType.minInterval && r.repositoryId == null)
+        .firstOrNull;
+    if (storedMinInterval != null) {
+      minIntervalRule = storedMinInterval;
+      autoSnapshotDebounceSeconds = storedMinInterval.seconds;
+      fileTracker.minIntervalRule = storedMinInterval;
+      fileTracker.autoSnapshotDebounce = storedMinInterval.duration;
+    } else {
+      minIntervalRule = TriggerRule.defaultMinInterval(
+        seconds: TriggerRule.defaultIntervalSeconds,
+      );
+      await repoDao.upsertTriggerRule(minIntervalRule);
+    }
+  }
+
   Future<void> _loadSelectedRepositoryDetails() async {
     final repo = selectedRepository;
     if (repo == null) {
       trackedFiles = [];
+      trackingTargets = [];
       snapshots = [];
       branches = [];
       hasPendingChanges = false;
@@ -153,6 +187,7 @@ class AppState extends ChangeNotifier {
 
     selectedRepository = await repoDao.getRepositoryById(repo.id) ?? repo;
     trackedFiles = await repoDao.getTrackedFiles(repo.id);
+    trackingTargets = await repoDao.getTrackingTargets(repo.id);
     snapshots = await versionEngine.getAllSnapshots(repo.id);
     branches = await versionEngine.listBranches(repo.id);
     hasPendingChanges = await versionEngine.hasPendingChanges(repo.id);
@@ -189,21 +224,31 @@ class AppState extends ChangeNotifier {
 
   Future<Game> addManualGame({
     required String name,
+    GameProviderType provider = GameProviderType.manual,
+    GamePlatform? platform,
+    String? providerId,
     String? installDir,
     String? executablePath,
     String? coverImagePath,
     List<String> initialFilePaths = const [],
+    List<String> initialFolderPaths = const [],
+    List<String> initialExcludePatterns = const [],
   }) async {
     isBusy = true;
     notifyListeners();
     try {
       final res = await libraryService.addManualGame(
         name: name,
+        provider: provider,
+        platform: platform,
+        providerId: providerId,
         installDir: installDir,
         executablePath: executablePath,
         coverImagePath: coverImagePath,
         initializeRepo: true,
         initialFilePaths: initialFilePaths,
+        initialFolderPaths: initialFolderPaths,
+        initialExcludePatterns: initialExcludePatterns,
         author: authorName,
       );
       if (res.repository != null) {
@@ -216,6 +261,14 @@ class AppState extends ChangeNotifier {
       isBusy = false;
       notifyListeners();
     }
+  }
+
+  Future<void> updateSelectedGameCover(String sourceImagePath) async {
+    final game = selectedGame;
+    if (game == null) return;
+    await libraryService.updateCoverImage(game, sourceImagePath);
+    await reloadGames();
+    notifyListeners();
   }
 
   Future<void> deleteSelectedGame() async {
@@ -248,6 +301,58 @@ class AppState extends ChangeNotifier {
     final repo = selectedRepository;
     if (repo == null) return;
     await versionEngine.removeTrackedFile(repo.id, trackedFileId);
+    await fileTracker.syncWatchesForRepository(repo.id);
+    await reloadGames();
+    await _loadSelectedRepositoryDetails();
+    notifyListeners();
+  }
+
+  Future<TrackingTarget?> addTrackingTarget({
+    required String path,
+    bool? isDirectory,
+    List<String> excludePatterns = const [],
+  }) async {
+    final repo = selectedRepository;
+    if (repo == null) return null;
+    final target = await versionEngine.addTrackingTarget(
+      repositoryId: repo.id,
+      path: path,
+      isDirectory: isDirectory,
+      excludePatterns: excludePatterns,
+    );
+    await fileTracker.syncWatchesForRepository(repo.id);
+    await reloadGames();
+    await _loadSelectedRepositoryDetails();
+    notifyListeners();
+    return target;
+  }
+
+  Future<TrackingTarget?> updateTrackingTarget({
+    required String targetId,
+    String? path,
+    bool? isDirectory,
+    List<String>? excludePatterns,
+  }) async {
+    final repo = selectedRepository;
+    if (repo == null) return null;
+    final target = await versionEngine.updateTrackingTarget(
+      repositoryId: repo.id,
+      targetId: targetId,
+      path: path,
+      isDirectory: isDirectory,
+      excludePatterns: excludePatterns,
+    );
+    await fileTracker.syncWatchesForRepository(repo.id);
+    await reloadGames();
+    await _loadSelectedRepositoryDetails();
+    notifyListeners();
+    return target;
+  }
+
+  Future<void> removeTrackingTarget(String targetId) async {
+    final repo = selectedRepository;
+    if (repo == null) return;
+    await versionEngine.removeTrackingTarget(repo.id, targetId);
     await fileTracker.syncWatchesForRepository(repo.id);
     await reloadGames();
     await _loadSelectedRepositoryDetails();
@@ -291,6 +396,8 @@ class AppState extends ChangeNotifier {
   Future<Branch?> createBranch(
     String branchName, {
     String? fromSnapshotId,
+    String? targetDir,
+    String? description,
   }) async {
     final repo = selectedRepository;
     if (repo == null) return null;
@@ -298,10 +405,151 @@ class AppState extends ChangeNotifier {
       repositoryId: repo.id,
       branchName: branchName,
       fromSnapshotId: fromSnapshotId,
+      targetDir: targetDir,
+      description: description,
     );
     await _loadSelectedRepositoryDetails();
     notifyListeners();
     return branch;
+  }
+
+  Future<Branch?> updateBranchMetadata({
+    required String branchName,
+    String? targetDir,
+    bool clearTargetDir = false,
+    String? description,
+    bool clearDescription = false,
+  }) async {
+    final repo = selectedRepository;
+    if (repo == null) return null;
+    final updated = await versionEngine.updateBranchMetadata(
+      repositoryId: repo.id,
+      branchName: branchName,
+      targetDir: targetDir,
+      clearTargetDir: clearTargetDir,
+      description: description,
+      clearDescription: clearDescription,
+    );
+    await _loadSelectedRepositoryDetails();
+    notifyListeners();
+    return updated;
+  }
+
+  Future<Snapshot?> updateSnapshotAnnotation({
+    required String snapshotId,
+    required String description,
+    String? message,
+    OperationType? operationType,
+    String? provenance,
+  }) async {
+    final repo = selectedRepository;
+    if (repo == null) return null;
+    final updated = await versionEngine.updateSnapshotAnnotation(
+      repositoryId: repo.id,
+      snapshotId: snapshotId,
+      description: description,
+      message: message,
+      operationType: operationType,
+      author: authorName,
+      provenance: provenance,
+    );
+    await _loadSelectedRepositoryDetails();
+    notifyListeners();
+    return updated;
+  }
+
+  Future<({int reparentedChildren, int deletedObjects})?> deleteSnapshot(
+    String snapshotId, {
+    bool allowDeleteBranchHead = false,
+    bool gcUnreferencedObjects = true,
+  }) async {
+    final repo = selectedRepository;
+    if (repo == null) return null;
+    final res = await versionEngine.deleteSnapshot(
+      repositoryId: repo.id,
+      snapshotId: snapshotId,
+      allowDeleteBranchHead: allowDeleteBranchHead,
+      gcUnreferencedObjects: gcUnreferencedObjects,
+    );
+    await reloadGames();
+    await _loadSelectedRepositoryDetails();
+    notifyListeners();
+    return res;
+  }
+
+  // --- Game Pattern Definitions ---
+
+  Future<void> saveGamePattern(GamePatternDefinition pattern) async {
+    await repoDao.upsertGamePattern(pattern);
+    gamePatterns = await repoDao.getAllGamePatterns();
+    notifyListeners();
+  }
+
+  Future<void> deleteGamePattern(String patternId) async {
+    await repoDao.deleteGamePattern(patternId);
+    gamePatterns = await repoDao.getAllGamePatterns();
+    notifyListeners();
+  }
+
+  Future<List<({GamePatternDefinition pattern, String resolvedPath, bool exists})>>
+      detectMatchingPatterns({bool currentPlatformOnly = true}) async {
+    final currentOs = PatternMatcher.currentPlatformTag;
+    final results = <({
+      GamePatternDefinition pattern,
+      String resolvedPath,
+      bool exists,
+    })>[];
+    for (final pattern in gamePatterns) {
+      if (currentPlatformOnly && !pattern.matchesPlatform(currentOs)) {
+        continue;
+      }
+      results.add(await PatternMatcher.evaluatePattern(pattern));
+    }
+    return results;
+  }
+
+  // --- Export / Import ---
+
+  Future<File?> exportSelectedHistoryJson(String destinationFilePath) async {
+    final game = selectedGame;
+    final repo = selectedRepository;
+    if (game == null || repo == null) return null;
+    return exportService.exportHistoryJson(
+      game: game,
+      repository: repo,
+      snapshots: snapshots,
+      destinationFilePath: destinationFilePath,
+    );
+  }
+
+  Future<int> exportSnapshotFiles(
+    Snapshot snapshot,
+    String destinationDirPath,
+  ) async {
+    final repo = selectedRepository;
+    if (repo == null) return 0;
+    return exportService.exportSnapshotFiles(
+      repository: repo,
+      snapshot: snapshot,
+      destinationDirPath: destinationDirPath,
+    );
+  }
+
+  Future<File> exportGamePatternsJson(String destinationFilePath) {
+    return exportService.exportGamePatternsJson(
+      patterns: gamePatterns,
+      destinationFilePath: destinationFilePath,
+    );
+  }
+
+  Future<int> importGamePatternsJson(String sourceFilePath) async {
+    final imported = await exportService.importGamePatternsJson(sourceFilePath);
+    for (final pattern in imported) {
+      await repoDao.upsertGamePattern(pattern.copyWith(isBuiltIn: false));
+    }
+    gamePatterns = await repoDao.getAllGamePatterns();
+    notifyListeners();
+    return imported.length;
   }
 
   Future<BranchSwitchPlan?> previewBranchSwitch(String targetBranch) async {
@@ -372,8 +620,14 @@ class AppState extends ChangeNotifier {
     }
     if (newDebounceSeconds != null && newDebounceSeconds >= 1) {
       autoSnapshotDebounceSeconds = newDebounceSeconds;
+      minIntervalRule = minIntervalRule.copyWith(
+        config: {'seconds': autoSnapshotDebounceSeconds},
+        updatedAt: DateTime.now().toUtc(),
+      );
       fileTracker.autoSnapshotDebounce =
           Duration(seconds: autoSnapshotDebounceSeconds);
+      fileTracker.minIntervalRule = minIntervalRule;
+      repoDao.upsertTriggerRule(minIntervalRule);
     }
     if (newRunInBackgroundOnClose != null) {
       runInBackgroundOnClose = newRunInBackgroundOnClose;
