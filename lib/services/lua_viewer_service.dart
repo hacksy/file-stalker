@@ -163,6 +163,9 @@ class LuaViewerService {
 
   /// Executes [script] strictly on demand for [snapshot].
   ///
+  /// Passes global filename, object-store blob path, raw/text content (up to
+  /// 64 KB for text files), and full file list via `FILE_STALKER_*` env vars.
+  ///
   /// Uses system `lua` / `lua5.4` / `luajit` if available on desktop, and
   /// otherwise falls back cleanly to a safe pure-Dart Lua table parser so
   /// previews work cross-platform (including Android) with zero native deps.
@@ -171,17 +174,28 @@ class LuaViewerService {
     required Game game,
     required Snapshot snapshot,
     required String matchedKey,
+    SnapshotViewerInput? input,
+    ObjectStore? objectStore,
   }) async {
     final scriptText = await File(script.path).readAsString();
+    final builtInput = input ??
+        await buildViewerInput(
+          game: game,
+          snapshot: snapshot,
+          viewerKey: matchedKey,
+          objectStore: objectStore,
+        );
+
     final env = <String, String>{
-      'FILE_STALKER_GAME_NAME': game.name,
-      'FILE_STALKER_VIEWER_KEY': matchedKey,
-      'FILE_STALKER_SNAPSHOT_ID': snapshot.id,
+      'FILE_STALKER_GAME_NAME': builtInput.gameName,
+      'FILE_STALKER_VIEWER_KEY': builtInput.viewerKey,
+      'FILE_STALKER_SNAPSHOT_ID': builtInput.snapshotId,
       'FILE_STALKER_SNAPSHOT_MSG': snapshot.message ?? '',
+      'FILE_STALKER_FILENAME': builtInput.primaryFileName ?? '',
+      'FILE_STALKER_FILE_PATH': builtInput.primaryFilePath ?? '',
+      'FILE_STALKER_FILE_CONTENT': builtInput.primaryFileText ?? '',
       'FILE_STALKER_FILE_COUNT': snapshot.fileTree.length.toString(),
-      'FILE_STALKER_FILES_JSON': jsonEncode(
-        snapshot.fileTree.map((e) => e.toJson()).toList(),
-      ),
+      'FILE_STALKER_FILES_JSON': jsonEncode(builtInput.files),
     };
 
     // 1. Try native Lua runtime on desktop platforms if installed.
@@ -198,6 +212,7 @@ class LuaViewerService {
                 scriptFileName: script.fileName,
                 matchedKey: matchedKey,
                 engineUsed: 'lua',
+                input: builtInput,
               );
             }
           } catch (_) {
@@ -214,6 +229,64 @@ class LuaViewerService {
       scriptFileName: script.fileName,
       matchedKey: matchedKey,
       engineUsed: 'builtin-lua-table',
+      input: builtInput,
+    );
+  }
+
+  /// Builds the global [SnapshotViewerInput] (filename, blob path, bytes, and
+  /// safe UTF-8 text preview up to 64 KB) passed to Lua or Dart previewers.
+  static Future<SnapshotViewerInput> buildViewerInput({
+    required Game game,
+    required Snapshot snapshot,
+    required String viewerKey,
+    ObjectStore? objectStore,
+    int maxTextBytes = 65536,
+  }) async {
+    final files = <Map<String, dynamic>>[];
+    String? primaryName;
+    String? primaryPath;
+    List<int>? primaryBytes;
+    String? primaryText;
+
+    for (final entry in snapshot.fileTree) {
+      String? objPath;
+      if (objectStore != null) {
+        final candidate = objectStore.objectPathForHash(entry.sha256Hash);
+        if (await File(candidate).exists()) {
+          objPath = candidate;
+        }
+      }
+      final fileMap = entry.toJson()..['objectPath'] = objPath;
+      files.add(fileMap);
+
+      if (primaryName == null) {
+        primaryName = entry.fileName;
+        primaryPath = objPath ?? entry.originalPath;
+        if (objPath != null) {
+          final file = File(objPath);
+          final len = await file.length();
+          if (len <= maxTextBytes) {
+            final bytes = await file.readAsBytes();
+            primaryBytes = bytes;
+            try {
+              primaryText = utf8.decode(bytes);
+            } catch (_) {
+              // Binary file; leave primaryText null.
+            }
+          }
+        }
+      }
+    }
+
+    return SnapshotViewerInput(
+      gameName: game.name,
+      viewerKey: viewerKey,
+      snapshotId: snapshot.id,
+      primaryFileName: primaryName,
+      primaryFilePath: primaryPath,
+      primaryFileBytes: primaryBytes,
+      primaryFileText: primaryText,
+      files: files,
     );
   }
 
@@ -256,7 +329,7 @@ class LuaViewerService {
     if (body == null) return result;
 
     // Simple string fields
-    for (final field in const ['title', 'subtitle', 'summary', 'thumbnail']) {
+    for (final field in const ['title', 'subtitle', 'summary', 'thumbnail', 'previewFile']) {
       final m = RegExp(
         '$field\\s*=\\s*"((?:[^"\\\\]|\\\\.)*)"',
       ).firstMatch(body);
@@ -348,6 +421,7 @@ class LuaViewerService {
     required String scriptFileName,
     required String matchedKey,
     required String engineUsed,
+    SnapshotViewerInput? input,
   }) {
     final icons = ((map['icons'] as List?) ?? const [])
         .map((e) => e.toString())
@@ -372,13 +446,28 @@ class LuaViewerService {
       }
     }
 
+    final previewFile = map['previewFile']?.toString();
+    String? thumbPath = map['thumbnail']?.toString();
+    // If previewFile (or thumbnail) matches a filename inside the snapshot,
+    // resolve it directly to the immutable object-store blob path so e.g. a
+    // password screenshot stored in the snapshot renders immediately.
+    if (input != null && (thumbPath == null || thumbPath.isEmpty) && previewFile != null) {
+      for (final f in input.files) {
+        if ((f['fileName'] as String?)?.toLowerCase() == previewFile.toLowerCase()) {
+          thumbPath = f['objectPath'] as String?;
+          break;
+        }
+      }
+    }
+
     return LuaViewerResult(
       scriptFileName: scriptFileName,
       matchedKey: matchedKey,
       title: map['title']?.toString(),
       subtitle: map['subtitle']?.toString(),
       summary: map['summary']?.toString(),
-      thumbnailPath: map['thumbnail']?.toString(),
+      thumbnailPath: thumbPath,
+      previewFile: previewFile,
       icons: icons,
       details: details,
       links: links,

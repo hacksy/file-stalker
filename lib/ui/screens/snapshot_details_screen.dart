@@ -660,57 +660,54 @@ class _LuaSnapshotPreviewSectionState
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (_result!.thumbnailPath != null &&
-                          File(_result!.thumbnailPath!).existsSync()) ...[
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(6),
-                          child: Image.file(
-                            File(_result!.thumbnailPath!),
-                            width: 64,
-                            height: 64,
-                            fit: BoxFit.cover,
+                  if (_result!.thumbnailPath != null &&
+                      File(_result!.thumbnailPath!).existsSync()) ...[
+                    Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(
+                          maxWidth: 400,
+                          maxHeight: 400,
+                        ),
+                        child: AspectRatio(
+                          aspectRatio: 1,
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: Image.file(
+                              File(_result!.thumbnailPath!),
+                              fit: BoxFit.contain,
+                            ),
                           ),
                         ),
-                        const SizedBox(width: 10),
-                      ],
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            if (_result!.title != null)
-                              Text(
-                                _result!.title!,
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            if (_result!.subtitle != null)
-                              Text(
-                                _result!.subtitle!,
-                                style: const TextStyle(
-                                  fontSize: 11,
-                                  color: AppTheme.accentSecondary,
-                                ),
-                              ),
-                            if (_result!.summary != null) ...[
-                              const SizedBox(height: 4),
-                              Text(
-                                _result!.summary!,
-                                style: const TextStyle(
-                                  fontSize: 11,
-                                  color: AppTheme.textSecondary,
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
                       ),
-                    ],
-                  ),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  if (_result!.title != null)
+                    Text(
+                      _result!.title!,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  if (_result!.subtitle != null)
+                    Text(
+                      _result!.subtitle!,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: AppTheme.accentSecondary,
+                      ),
+                    ),
+                  if (_result!.summary != null) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      _result!.summary!,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: AppTheme.textSecondary,
+                      ),
+                    ),
+                  ],
                   if (_result!.icons.isNotEmpty) ...[
                     const SizedBox(height: 8),
                     Wrap(

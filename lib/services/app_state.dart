@@ -20,6 +20,7 @@ import '../persistence/game_dao.dart';
 import '../persistence/repository_dao.dart';
 import '../persistence/repository_layout.dart';
 import 'background_tray_service.dart';
+import 'dart_viewer_registry.dart';
 import 'export_service.dart';
 import 'file_tracker_service.dart';
 import 'game_library_service.dart';
@@ -41,6 +42,7 @@ class AppState extends ChangeNotifier {
   late final FileTrackerService fileTracker;
   late final ExportService exportService;
   late final LuaViewerService luaViewerService;
+  late final DartViewerRegistry dartViewerRegistry;
 
   StreamSubscription<TrackerEvent>? _trackerSub;
 
@@ -110,6 +112,7 @@ class AppState extends ChangeNotifier {
     );
     exportService = ExportService(layout);
     luaViewerService = LuaViewerService(layout.viewersDir);
+    dartViewerRegistry = DartViewerRegistry();
 
     await repoDao.seedBuiltInGamePatterns();
     await _loadGlobalConfig();
@@ -570,18 +573,40 @@ class AppState extends ChangeNotifier {
 
   Future<LuaViewerResult?> matchAndRunLuaViewer(Snapshot snapshot) async {
     final game = selectedGame;
+    final repo = selectedRepository;
     if (game == null) return null;
+
+    final objectStore =
+        repo != null ? layout.objectStoreFor(repo.gameReference) : null;
+    final viewerKey = LuaViewerService.computeViewerKey(
+      game,
+      snapshot: snapshot,
+    );
+    final input = await LuaViewerService.buildViewerInput(
+      game: game,
+      snapshot: snapshot,
+      viewerKey: viewerKey,
+      objectStore: objectStore,
+    );
+
+    // 1. Check for matching .lua viewer script first.
     final match = await luaViewerService.matchScriptForGame(
       game,
       snapshot: snapshot,
     );
-    if (match == null) return null;
-    return luaViewerService.runViewerScript(
-      script: match.script,
-      game: game,
-      snapshot: snapshot,
-      matchedKey: match.matchedKey,
-    );
+    if (match != null) {
+      return luaViewerService.runViewerScript(
+        script: match.script,
+        game: game,
+        snapshot: snapshot,
+        matchedKey: match.matchedKey,
+        input: input,
+        objectStore: objectStore,
+      );
+    }
+
+    // 2. Fall back to registered Dart viewers (including image/screenshot preview).
+    return dartViewerRegistry.runMatching(input);
   }
 
   Future<BranchSwitchPlan?> previewBranchSwitch(String targetBranch) async {

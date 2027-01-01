@@ -55,18 +55,42 @@ class LuaViewerLink {
   });
 }
 
-/// Structured preview data returned by a `.lua` snapshot viewer script.
+/// Input passed to either a Dart or Lua snapshot previewer script.
+class SnapshotViewerInput {
+  final String gameName;
+  final String viewerKey;
+  final String snapshotId;
+  final String? primaryFileName;
+  final String? primaryFilePath; // immutable object-store blob path or file path
+  final List<int>? primaryFileBytes;
+  final String? primaryFileText;
+  final List<Map<String, dynamic>> files;
+
+  const SnapshotViewerInput({
+    required this.gameName,
+    required this.viewerKey,
+    required this.snapshotId,
+    this.primaryFileName,
+    this.primaryFilePath,
+    this.primaryFileBytes,
+    this.primaryFileText,
+    this.files = const [],
+  });
+}
+
+/// Structured preview data returned by a `.lua` or Dart snapshot viewer.
 class LuaViewerResult {
   final String scriptFileName;
   final String matchedKey;
   final String? title;
   final String? subtitle;
   final String? summary;
-  final String? thumbnailPath;
+  final String? thumbnailPath; // external image OR resolved snapshot blob path
+  final String? previewFile; // optional tracked fileName inside the snapshot
   final List<String> icons;
   final Map<String, String> details;
   final List<LuaViewerLink> links;
-  final String engineUsed; // 'lua' or 'builtin-lua-table'
+  final String engineUsed; // 'lua', 'builtin-lua-table', or 'dart'
 
   const LuaViewerResult({
     required this.scriptFileName,
@@ -75,6 +99,7 @@ class LuaViewerResult {
     this.subtitle,
     this.summary,
     this.thumbnailPath,
+    this.previewFile,
     this.icons = const [],
     this.details = const {},
     this.links = const [],
