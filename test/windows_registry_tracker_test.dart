@@ -86,4 +86,31 @@ HKEY_CURRENT_USER\Software\DemoGame\Audio
 
     watcher.dispose();
   });
+
+  test('readKeyPathFromFile restores persisted registry key across restarts', () async {
+    final tempDir = await Directory.systemTemp.createTemp('reg_restore_test_');
+    try {
+      final regFile = File('${tempDir.path}/reg_hkcu_game.reg.json');
+      await regFile.writeAsString(
+        r'{"registryKey": "HKCU\\Software\\Pixelatto\\Reventure", "entries": {}}',
+      );
+
+      final key = await WindowsRegistryTracker.readKeyPathFromFile(regFile.path);
+      expect(key, r'HKCU\Software\Pixelatto\Reventure');
+
+      final watcher = WindowsRegistryWatcher();
+      watcher.registerKey(
+        repositoryId: 'repo-rev',
+        keyPath: key!,
+        outputDir: tempDir,
+      );
+      watcher.setActiveRepository('repo-rev');
+      expect(watcher.activeWatchedKeys, [r'HKCU\Software\Pixelatto\Reventure']);
+      watcher.dispose();
+    } finally {
+      if (await tempDir.exists()) {
+        await tempDir.delete(recursive: true);
+      }
+    }
+  });
 }

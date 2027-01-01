@@ -128,6 +128,23 @@ class WindowsRegistryTracker {
 
   static bool get isSupported => Platform.isWindows;
 
+  /// Reads the persisted `registryKey` field from a `.reg.json` snapshot file
+  /// so registry watchers can be restored automatically after app restart.
+  static Future<String?> readKeyPathFromFile(String filePath) async {
+    try {
+      final file = File(filePath);
+      if (!await file.exists()) return null;
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is Map<String, dynamic> && decoded['registryKey'] is String) {
+        final key = (decoded['registryKey'] as String).trim();
+        return key.isEmpty ? null : key;
+      }
+    } catch (_) {
+      // Ignore unreadable or malformed files.
+    }
+    return null;
+  }
+
   /// Normalizes a registry path prefix (e.g. `HKEY_CURRENT_USER\...` -> `HKCU\...`).
   static String normalizeKeyPath(String keyPath) {
     var trimmed = keyPath.trim();

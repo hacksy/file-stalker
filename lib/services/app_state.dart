@@ -183,6 +183,7 @@ class AppState extends ChangeNotifier {
       await selectGame(games.first);
     }
     await fileTracker.startAll();
+    await _restoreRegistryWatches();
 
     if (enableDesktopTray && BackgroundTrayService.isSupportedPlatform) {
       trayService = BackgroundTrayService(this)
@@ -193,6 +194,28 @@ class AppState extends ChangeNotifier {
 
     isInitialized = true;
     notifyListeners();
+  }
+
+  /// Re-registers persisted Windows Registry keys (`*.reg.json` tracking
+  /// targets) into [registryWatcher] on startup so tracking resumes after
+  /// restarting the app.
+  Future<void> _restoreRegistryWatches() async {
+    final repos = await repoDao.getAllRepositories();
+    for (final repo in repos) {
+      final targets = await repoDao.getTrackingTargets(repo.id);
+      for (final target in targets) {
+        if (!target.path.toLowerCase().endsWith('.reg.json')) continue;
+        final keyPath =
+            await WindowsRegistryTracker.readKeyPathFromFile(target.path);
+        if (keyPath == null) continue;
+        registryWatcher.registerKey(
+          repositoryId: repo.id,
+          keyPath: keyPath,
+          outputDir: Directory(p.dirname(target.path)),
+        );
+      }
+    }
+    registryWatcher.setActiveRepository(selectedRepository?.id);
   }
 
   Future<void> reloadGames() async {
