@@ -1,0 +1,209 @@
+import 'package:flutter/material.dart';
+
+import '../../services/app_state.dart';
+import '../theme/app_theme.dart';
+
+class SettingsScreen extends StatefulWidget {
+  final AppState appState;
+
+  const SettingsScreen({super.key, required this.appState});
+
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  late final TextEditingController _authorController;
+  late final TextEditingController _debounceController;
+  String? _integrityStatus;
+
+  @override
+  void initState() {
+    super.initState();
+    _authorController = TextEditingController(text: widget.appState.authorName);
+    _debounceController = TextEditingController(
+      text: widget.appState.autoSnapshotDebounceSeconds.toString(),
+    );
+  }
+
+  @override
+  void dispose() {
+    _authorController.dispose();
+    _debounceController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _verifyIntegrity() async {
+    final report = await widget.appState.verifySelectedRepositoryIntegrity();
+    if (!mounted) return;
+    if (report == null) {
+      setState(() => _integrityStatus = 'No repository selected.');
+      return;
+    }
+    setState(() {
+      _integrityStatus = report.isValid
+          ? 'OK: Verified ${report.totalUniqueObjects} unique objects across ${report.totalSnapshots} snapshots.'
+          : 'ERROR: ${report.missingOrCorruptHashes.length} missing or corrupt object(s)!';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.all(20),
+      children: [
+        const Text(
+          'Settings',
+          style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 16),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Versioning & Auto-Snapshot',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _authorController,
+                  decoration: const InputDecoration(
+                    labelText: 'Default Snapshot Author',
+                  ),
+                  onSubmitted: (v) =>
+                      widget.appState.updateSettings(newAuthor: v),
+                ),
+                const SizedBox(height: 12),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Enable Automatic Snapshots'),
+                  subtitle: const Text(
+                    'Automatically create a snapshot after tracked files stabilize',
+                  ),
+                  value: widget.appState.autoSnapshotEnabled,
+                  onChanged: (v) {
+                    widget.appState.updateSettings(newAutoSnapshotEnabled: v);
+                  },
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    SizedBox(
+                      width: 180,
+                      child: TextField(
+                        controller: _debounceController,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Debounce Period (seconds)',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    FilledButton(
+                      onPressed: () {
+                        final secs = int.tryParse(_debounceController.text);
+                        widget.appState.updateSettings(
+                          newAuthor: _authorController.text,
+                          newDebounceSeconds: secs,
+                        );
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('Settings saved.')),
+                        );
+                      },
+                      child: const Text('Save Settings'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Windows Background & System Tray',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Keep running in background when closed'),
+                  subtitle: const Text(
+                    'Closing the window hides it to the Windows system tray so file tracking continues',
+                  ),
+                  value: widget.appState.runInBackgroundOnClose,
+                  onChanged: (v) {
+                    widget.appState.updateSettings(
+                      newRunInBackgroundOnClose: v,
+                    );
+                  },
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Minimize to System Tray instead of Taskbar'),
+                  subtitle: const Text(
+                    'When disabled, minimizing keeps the app in the Windows taskbar while tracking continues',
+                  ),
+                  value: widget.appState.minimizeToTray,
+                  onChanged: (v) {
+                    widget.appState.updateSettings(newMinimizeToTray: v);
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Storage & Repository Integrity',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 8),
+                SelectableText(
+                  'Application Data Directory: ${widget.appState.appDataDir.path}',
+                  style: TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 12,
+                    color: Colors.grey.shade300,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.verified_user_outlined, size: 18),
+                  label: const Text('Verify Selected Repository Integrity'),
+                  onPressed: _verifyIntegrity,
+                ),
+                if (_integrityStatus != null) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    _integrityStatus!,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: _integrityStatus!.startsWith('OK')
+                          ? AppTheme.statusClean
+                          : AppTheme.statusError,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
