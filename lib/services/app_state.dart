@@ -68,6 +68,7 @@ class AppState extends ChangeNotifier {
   TriggerRule minIntervalRule = TriggerRule.defaultMinInterval();
   RetentionPolicy retentionPolicy = const RetentionPolicy(); // OFF by default
   StorageStats? selectedStorageStats;
+  int databaseSizeBytes = 0;
   String? lastRestoreSnapshotId;
   bool hasPendingChanges = false;
 
@@ -175,6 +176,12 @@ class AppState extends ChangeNotifier {
       final refreshed =
           games.where((g) => g.id == selectedGame!.id).firstOrNull;
       selectedGame = refreshed;
+    }
+    try {
+      final dbFile = File(layout.databasePath);
+      databaseSizeBytes = await dbFile.exists() ? await dbFile.length() : 0;
+    } catch (_) {
+      databaseSizeBytes = 0;
     }
     notifyListeners();
   }

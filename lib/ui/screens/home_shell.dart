@@ -169,6 +169,11 @@ class _HomeShellState extends State<HomeShell> {
                             ],
                             const Spacer(),
                             _StatusPill(
+                              'DB: ${_formatBytes(widget.appState.databaseSizeBytes)}',
+                              AppTheme.textSecondary,
+                            ),
+                            const SizedBox(width: 8),
+                            _StatusPill(
                               'Min Interval: ${widget.appState.autoSnapshotDebounceSeconds}s',
                               AppTheme.accentSecondary,
                             ),
@@ -191,6 +196,12 @@ class _HomeShellState extends State<HomeShell> {
         );
       },
     );
+  }
+
+  String _formatBytes(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
   }
 }
 
