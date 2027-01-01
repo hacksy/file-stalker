@@ -30,8 +30,10 @@ import 'pattern_matcher.dart';
 import 'previewer_plugin_registry.dart';
 import 'save_database_importer_service.dart';
 import 'steam_discovery_service.dart';
+import 'steam_running_game_service.dart';
 import 'version_engine.dart';
 import 'web_export_service.dart';
+import 'windows_registry_tracker.dart';
 
 /// Coordinates domain services and exposes reactive state to the Flutter UI.
 class AppState extends ChangeNotifier {
@@ -50,6 +52,8 @@ class AppState extends ChangeNotifier {
   late final PreviewerPluginRegistry previewerPluginRegistry;
   late final WebExportService webExportService;
   late final SaveDatabaseImporterService saveDatabaseImporter;
+  late final WindowsRegistryWatcher registryWatcher;
+  late final SteamRunningGameService steamRunningGameService;
 
   StreamSubscription<TrackerEvent>? _trackerSub;
 
@@ -75,6 +79,8 @@ class AppState extends ChangeNotifier {
   String authorName = 'Player';
   bool autoSnapshotEnabled = true;
   int autoSnapshotDebounceSeconds = TriggerRule.defaultIntervalSeconds;
+  bool trackRegistryOnlyWhenActiveGame = true; // default ON
+  bool followRunningSteamGame = false; // default OFF
   bool runInBackgroundOnClose = true;
   bool minimizeToTray = false;
   BackgroundTrayService? trayService;
@@ -138,6 +144,21 @@ class AppState extends ChangeNotifier {
       layout: layout,
       versionEngine: versionEngine,
     );
+    registryWatcher = WindowsRegistryWatcher(
+      onlyWhenActiveGame: trackRegistryOnlyWhenActiveGame,
+    );
+    steamRunningGameService = SteamRunningGameService(
+      enabled: followRunningSteamGame,
+      onRunningAppIdChanged: (appId) async {
+        if (appId == null) return;
+        final match = games
+            .where((g) => g.provider == GameProviderType.steam && g.providerId == appId)
+            .firstOrNull;
+        if (match != null && selectedGame?.id != match.id) {
+          await selectGame(match);
+        }
+      },
+    );
 
     await repoDao.seedBuiltInGamePatterns();
     await _loadGlobalConfig();
@@ -189,6 +210,7 @@ class AppState extends ChangeNotifier {
   Future<void> selectGame(Game game) async {
     selectedGame = game;
     selectedRepository = await libraryService.getRepositoryForGame(game.id);
+    registryWatcher.setActiveRepository(selectedRepository?.id);
     await _loadSelectedRepositoryDetails();
     notifyListeners();
   }
@@ -980,9 +1002,19 @@ class AppState extends ChangeNotifier {
     String? newAuthor,
     bool? newAutoSnapshotEnabled,
     int? newDebounceSeconds,
+    bool? newTrackRegistryOnlyWhenActiveGame,
+    bool? newFollowRunningSteamGame,
     bool? newRunInBackgroundOnClose,
     bool? newMinimizeToTray,
   }) {
+    if (newFollowRunningSteamGame != null) {
+      followRunningSteamGame = newFollowRunningSteamGame;
+      steamRunningGameService.setEnabled(followRunningSteamGame);
+    }
+    if (newTrackRegistryOnlyWhenActiveGame != null) {
+      trackRegistryOnlyWhenActiveGame = newTrackRegistryOnlyWhenActiveGame;
+      registryWatcher.onlyWhenActiveGame = trackRegistryOnlyWhenActiveGame;
+    }
     if (newAuthor != null && newAuthor.trim().isNotEmpty) {
       authorName = newAuthor.trim();
       fileTracker.defaultAuthor = authorName;
@@ -1019,6 +1051,8 @@ class AppState extends ChangeNotifier {
   void dispose() {
     _trackerSub?.cancel();
     trayService?.dispose();
+    steamRunningGameService.dispose();
+    registryWatcher.dispose();
     fileTracker.dispose();
     dbHelper.close();
     super.dispose();

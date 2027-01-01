@@ -136,6 +136,32 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 const SizedBox(height: 8),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
+                  title: const Text('Track Windows Registry keys only for active game'),
+                  subtitle: const Text(
+                    'On by default to avoid watching many registry keys simultaneously (Windows only)',
+                  ),
+                  value: widget.appState.trackRegistryOnlyWhenActiveGame,
+                  onChanged: (v) {
+                    widget.appState.updateSettings(
+                      newTrackRegistryOnlyWhenActiveGame: v,
+                    );
+                  },
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Auto-select currently running Steam game'),
+                  subtitle: const Text(
+                    'Off by default. Reads HKCU\\Software\\Valve\\Steam\\RunningAppID (Windows only)',
+                  ),
+                  value: widget.appState.followRunningSteamGame,
+                  onChanged: (v) {
+                    widget.appState.updateSettings(
+                      newFollowRunningSteamGame: v,
+                    );
+                  },
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
                   title: const Text('Keep running in background when closed'),
                   subtitle: const Text(
                     'On Windows, macOS, and Linux, closing the window hides it to the system tray so file tracking continues',

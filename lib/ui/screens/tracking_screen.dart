@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
@@ -7,6 +9,7 @@ import '../../domain/models/tracked_file.dart';
 import '../../domain/models/tracking_target.dart';
 import '../../services/app_state.dart';
 import '../../services/directory_picker_helper.dart';
+import '../../services/windows_registry_tracker.dart';
 import '../theme/app_theme.dart';
 
 class TrackingScreen extends StatefulWidget {
@@ -37,6 +40,101 @@ class _TrackingScreenState extends State<TrackingScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Failed to track files: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _addRegistryKey() async {
+    final keyCtrl = TextEditingController();
+    String? selectedBranch;
+    final branchNames = appState.branches.map((b) => b.name).toList();
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Track Windows Registry Key (Windows Only)'),
+          content: SizedBox(
+            width: 480,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: keyCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Registry Key Path *',
+                    hintText: r'HKCU\Software\Team Cherry\Hollow Knight',
+                    helperText:
+                        'Exports key recursively to deterministic JSON for snapshotting & diffing',
+                  ),
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String?>(
+                  initialValue: selectedBranch,
+                  decoration: const InputDecoration(labelText: 'Target Branch'),
+                  items: [
+                    const DropdownMenuItem<String?>(
+                      value: null,
+                      child: Text('Shared / Active Branch'),
+                    ),
+                    ...branchNames.map(
+                      (b) => DropdownMenuItem<String?>(
+                        value: b,
+                        child: Text(b),
+                      ),
+                    ),
+                  ],
+                  onChanged: (v) => setDialogState(() => selectedBranch = v),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Export & Track Key'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (confirmed != true || keyCtrl.text.trim().isEmpty) return;
+    final repo = appState.selectedRepository;
+    if (repo == null) return;
+
+    try {
+      final regDir = Directory(
+        '${appState.layout.repoDir(repo.gameReference).path}/registry',
+      );
+      final regFile = await WindowsRegistryTracker.exportKeyToFile(
+        keyPath: keyCtrl.text.trim(),
+        outputDir: regDir,
+      );
+      appState.registryWatcher.registerKey(
+        repositoryId: repo.id,
+        keyPath: keyCtrl.text.trim(),
+        outputDir: regDir,
+      );
+      await appState.addTrackingTarget(
+        path: regFile.path,
+        branchName: selectedBranch,
+        isDirectory: false,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Tracking registry key: ${keyCtrl.text.trim()}')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Registry tracking failed: $e')),
         );
       }
     }
@@ -428,6 +526,24 @@ class _TrackingScreenState extends State<TrackingScreen> {
                 onPressed: appState.refreshTracking,
               ),
               const SizedBox(width: 8),
+              PopupMenuButton<String>(
+                tooltip: 'Advanced Tracking Options',
+                icon: const Icon(Icons.tune, size: 18),
+                onSelected: (v) {
+                  if (v == 'regedit') _addRegistryKey();
+                },
+                itemBuilder: (_) => [
+                  PopupMenuItem(
+                    value: 'regedit',
+                    enabled: WindowsRegistryTracker.isSupported,
+                    child: Text(
+                      WindowsRegistryTracker.isSupported
+                          ? 'Track Windows Registry Key...'
+                          : 'Track Windows Registry Key (Windows only)',
+                    ),
+                  ),
+                ],
+              ),
               OutlinedButton.icon(
                 icon: const Icon(Icons.create_new_folder_outlined, size: 18),
                 label: const Text('Track Folder'),
