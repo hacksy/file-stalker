@@ -157,7 +157,10 @@ class VersionEngine {
     for (final tf in trackedFiles) {
       final file = File(tf.originalPath);
       if (await file.exists()) {
-        final stored = await objectStore.storeFile(file);
+        final stored = await objectStore.storeFile(
+          file,
+          compress: game.compressBlobs,
+        );
         treeEntries.add(SnapshotFileEntry(
           relativeId: tf.relativeId,
           originalPath: tf.originalPath,
@@ -613,6 +616,8 @@ class VersionEngine {
     final trackedFiles = await _repoDao.getTrackedFiles(repo.id);
     final now = DateTime.now().toUtc();
 
+    final game = await _gameDao.getGameById(repo.gameId);
+    final compress = game?.compressBlobs ?? true;
     final treeEntries = <SnapshotFileEntry>[];
     for (final tf in trackedFiles) {
       final file = File(tf.originalPath);
@@ -625,7 +630,7 @@ class VersionEngine {
       }
 
       final stat = await file.stat();
-      final stored = await objectStore.storeFile(file);
+      final stored = await objectStore.storeFile(file, compress: compress);
 
       treeEntries.add(SnapshotFileEntry(
         relativeId: tf.relativeId,
@@ -692,7 +697,6 @@ class VersionEngine {
       await _layout.writeAnnotationFile(repo.gameReference, annotation);
     }
 
-    final game = await _gameDao.getGameById(repo.gameId);
     if (game != null) {
       await _gameDao.updateGame(game.copyWith(
         repositoryStatus: RepositoryStatus.initialized,
@@ -1300,6 +1304,40 @@ class VersionEngine {
           '- before: ${hexHead(bBytes)}\n'
           '+ after:  ${hexHead(aBytes)}';
     }
+  }
+
+  /// Migrates an existing repository's uncompressed blobs to `FSZ1` zlib
+  /// compression while keeping images/screenshots and archives raw so
+  /// thumbnails and previews keep working seamlessly.
+  ///
+  /// Also flips `game.compressBlobs = true` for future snapshots.
+  Future<({int migratedCount, int bytesSaved})> migrateRepositoryCompression(
+    String repositoryId,
+  ) async {
+    final repo = await _requireRepository(repositoryId);
+    final snapshots = await _repoDao.getSnapshotsForRepository(repo.id);
+    final objectStore = _layout.objectStoreFor(repo.gameReference);
+
+    // Protect all image/screenshot/archive hashes from compression.
+    final skipHashes = <String>{};
+    for (final s in snapshots) {
+      for (final f in s.fileTree) {
+        if (!ObjectStore.shouldCompressPath(f.fileName)) {
+          skipHashes.add(f.sha256Hash.toLowerCase());
+        }
+      }
+    }
+
+    final result = await objectStore.migrateToCompressed(
+      skipHashes: skipHashes,
+    );
+
+    final game = await _gameDao.getGameById(repo.gameId);
+    if (game != null && !game.compressBlobs) {
+      await _gameDao.updateGame(game.copyWith(compressBlobs: true));
+    }
+
+    return result;
   }
 
   /// Removes binary blobs from `objects/` that are no longer referenced by any

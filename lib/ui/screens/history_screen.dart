@@ -5,6 +5,7 @@ import '../../domain/exceptions/vault_exceptions.dart';
 import '../../domain/models/snapshot.dart';
 import '../../services/app_state.dart';
 import '../../services/directory_picker_helper.dart';
+import '../../services/web_export_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/commit_graph_widget.dart';
 import 'snapshot_details_screen.dart';
@@ -244,6 +245,127 @@ class _HistoryScreenState extends State<HistoryScreen> {
     }
   }
 
+  Future<void> _exportWebDialog() async {
+    final game = widget.appState.selectedGame;
+    final repo = widget.appState.selectedRepository;
+    if (game == null || repo == null) return;
+
+    final repoNameCtrl = TextEditingController(
+      text: widget.appState.suggestSelectedGameWebRepoName() ?? 'game-web',
+    );
+    var includeAllBranches = true;
+    var includeAnnotations = true;
+    var includeTags = true;
+    var enableDownloads = false; // disabled by default
+    var generateThumbnails = true;
+    var initGitRepo = true;
+
+    final proceed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Export Web / GitHub Pages'),
+          content: SizedBox(
+            width: 480,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: repoNameCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'GitHub Repository Name',
+                    helperText:
+                        'e.g. steam-elden-ring-web or rom-legend-of-zelda-web',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Include all parallel branches'),
+                  subtitle: Text(
+                    includeAllBranches
+                        ? 'Exports main and all parallel branches'
+                        : 'Exports current branch (${repo.currentBranch}) only',
+                  ),
+                  value: includeAllBranches,
+                  onChanged: (v) => setDialogState(() => includeAllBranches = v),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Include annotations & tags'),
+                  value: includeAnnotations && includeTags,
+                  onChanged: (v) => setDialogState(() {
+                    includeAnnotations = v;
+                    includeTags = v;
+                  }),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Generate thumbnails via Lua/Dart previewers'),
+                  value: generateThumbnails,
+                  onChanged: (v) => setDialogState(() => generateThumbnails = v),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Enable click-to-download links'),
+                  subtitle: const Text('Disabled by default for privacy/size'),
+                  value: enableDownloads,
+                  onChanged: (v) => setDialogState(() => enableDownloads = v),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Initialize Git repo for GitHub Pages'),
+                  value: initGitRepo,
+                  onChanged: (v) => setDialogState(() => initGitRepo = v),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Choose Folder & Export'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (proceed != true) return;
+    final parentDir = await pickDirectoryPath(
+      dialogTitle: 'Select Output Folder for Static Web Export',
+    );
+    if (parentDir == null) return;
+
+    final res = await widget.appState.exportSelectedGameWebSite(
+      WebExportOptions(
+        repoName: repoNameCtrl.text.trim(),
+        outputParentDir: parentDir,
+        includeAllBranches: includeAllBranches,
+        selectedBranch: repo.currentBranch,
+        includeAnnotations: includeAnnotations,
+        includeTags: includeTags,
+        enableDownloads: enableDownloads,
+        generateThumbnails: generateThumbnails,
+        initGitRepo: initGitRepo,
+      ),
+    );
+
+    if (mounted && res != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Exported ${res.exportedSnapshots} snapshot(s) across ${res.exportedBranches} branch(es) to ${res.outputDir.path}',
+          ),
+        ),
+      );
+    }
+  }
+
   Future<void> _exportHistory() async {
     final game = widget.appState.selectedGame;
     final defaultName =
@@ -413,6 +535,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
                       _shareBundle('game');
                     case 'import_bundle':
                       _importBundle();
+                    case 'export_web':
+                      _exportWebDialog();
                   }
                 },
                 itemBuilder: (_) => const [
@@ -423,6 +547,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   PopupMenuItem(
                     value: 'share_game',
                     child: Text('Share Whole Game Bundle'),
+                  ),
+                  PopupMenuItem(
+                    value: 'export_web',
+                    child: Text('Export Web / GitHub Pages...'),
                   ),
                   PopupMenuDivider(),
                   PopupMenuItem(

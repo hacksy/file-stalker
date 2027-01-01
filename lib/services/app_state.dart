@@ -30,6 +30,7 @@ import 'pattern_matcher.dart';
 import 'previewer_plugin_registry.dart';
 import 'steam_discovery_service.dart';
 import 'version_engine.dart';
+import 'web_export_service.dart';
 
 /// Coordinates domain services and exposes reactive state to the Flutter UI.
 class AppState extends ChangeNotifier {
@@ -46,6 +47,7 @@ class AppState extends ChangeNotifier {
   late final LuaViewerService luaViewerService;
   late final DartViewerRegistry dartViewerRegistry;
   late final PreviewerPluginRegistry previewerPluginRegistry;
+  late final WebExportService webExportService;
 
   StreamSubscription<TrackerEvent>? _trackerSub;
 
@@ -122,6 +124,10 @@ class AppState extends ChangeNotifier {
     previewerPluginRegistry = PreviewerPluginRegistry(
       luaService: luaViewerService,
       dartRegistry: dartViewerRegistry,
+    );
+    webExportService = WebExportService(
+      layout: layout,
+      pluginRegistry: previewerPluginRegistry,
     );
 
     await repoDao.seedBuiltInGamePatterns();
@@ -288,6 +294,26 @@ class AppState extends ChangeNotifier {
     await libraryService.updateCoverImage(game, sourceImagePath);
     await reloadGames();
     notifyListeners();
+  }
+
+  Future<Game?> migrateSelectedGameToSteam({
+    required String steamAppId,
+    String? installDir,
+    bool fetchCover = true,
+    bool overwriteCover = false,
+  }) async {
+    final game = selectedGame;
+    if (game == null) return null;
+    final updated = await libraryService.migrateGameToSteam(
+      game: game,
+      steamAppId: steamAppId,
+      installDir: installDir,
+      fetchCover: fetchCover,
+      overwriteCover: overwriteCover,
+    );
+    await reloadGames();
+    notifyListeners();
+    return updated;
   }
 
   Future<void> deleteSelectedGame() async {
@@ -652,6 +678,39 @@ class AppState extends ChangeNotifier {
     );
   }
 
+  String? suggestSelectedGameWebRepoName() {
+    final game = selectedGame;
+    if (game == null) return null;
+    return WebExportService.suggestRepoName(game);
+  }
+
+  Future<WebExportResult?> exportSelectedGameWebSite(
+    WebExportOptions options,
+  ) async {
+    final game = selectedGame;
+    final repo = selectedRepository;
+    if (game == null || repo == null) return null;
+    return webExportService.exportStaticSite(
+      game: game,
+      repository: repo,
+      allBranches: branches,
+      allSnapshots: snapshots,
+      options: options,
+    );
+  }
+
+  Future<String> publishWebExportToGitHub({
+    required Directory exportedDir,
+    required String repoName,
+    bool isPublic = true,
+  }) {
+    return webExportService.publishWithGitHubCli(
+      exportedDir: exportedDir,
+      repoName: repoName,
+      isPublic: isPublic,
+    );
+  }
+
   Future<LuaViewerResult?> matchAndRunLuaViewer(Snapshot snapshot) async {
     final game = selectedGame;
     final repo = selectedRepository;
@@ -807,6 +866,17 @@ class AppState extends ChangeNotifier {
     await _loadSelectedRepositoryDetails();
     notifyListeners();
     return removed;
+  }
+
+  Future<({int migratedCount, int bytesSaved})?>
+      migrateSelectedRepositoryCompression() async {
+    final repo = selectedRepository;
+    if (repo == null) return null;
+    final res = await versionEngine.migrateRepositoryCompression(repo.id);
+    await reloadGames();
+    await _loadSelectedRepositoryDetails();
+    notifyListeners();
+    return res;
   }
 
   Future<String> diffFileContent({

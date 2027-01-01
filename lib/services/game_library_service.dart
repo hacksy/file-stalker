@@ -199,6 +199,55 @@ class GameLibraryService {
     return GamePlatform.other;
   }
 
+  /// Migrates an existing non-Steam/manual game entry to Steam by linking it
+  /// to [steamAppId], updating `provider` to `GameProviderType.steam`, setting
+  /// `viewerKey` to `steam:<appId>`, and optionally downloading Steam cover art.
+  ///
+  /// Preserves the game's repository, snapshots, branches, tracking rules,
+  /// annotations, and tags completely untouched.
+  Future<Game> migrateGameToSteam({
+    required Game game,
+    required String steamAppId,
+    String? installDir,
+    bool fetchCover = true,
+    bool overwriteCover = false,
+  }) async {
+    final trimmedAppId = steamAppId.trim();
+    if (trimmedAppId.isEmpty) {
+      throw ArgumentError('Steam AppID cannot be empty.');
+    }
+
+    String? coverPath = game.coverImagePath;
+    if (fetchCover && (overwriteCover || coverPath == null || coverPath.isEmpty)) {
+      final fetched = await _steamDiscovery.cacheArtwork(
+        trimmedAppId,
+        _layout.artworkDir,
+      );
+      if (fetched != null) {
+        coverPath = fetched;
+      }
+    }
+
+    final updated = game.copyWith(
+      provider: GameProviderType.steam,
+      providerId: trimmedAppId,
+      viewerKey: 'steam:$trimmedAppId',
+      installDir: (installDir != null && installDir.trim().isNotEmpty)
+          ? installDir.trim()
+          : game.installDir,
+      coverImagePath: coverPath,
+    );
+
+    await _gameDao.updateGame(updated);
+
+    final repo = await _repoDao.getRepositoryByGameId(game.id);
+    if (repo != null) {
+      await _layout.writeRepositoryManifest(repo, updated);
+    }
+
+    return updated;
+  }
+
   Future<GameRepository> ensureRepositoryInitialized(
     Game game, {
     String author = 'Player',

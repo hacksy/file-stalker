@@ -38,6 +38,75 @@ class GameDetailsScreen extends StatelessWidget {
           appBar: AppBar(
             title: Text(game.name),
             actions: [
+              if (game.provider.id != 'steam')
+                TextButton.icon(
+                  icon: const Icon(Icons.link, size: 18),
+                  label: const Text('Link to Steam'),
+                  onPressed: () async {
+                    final appIdCtrl = TextEditingController();
+                    var fetchCover = true;
+                    final confirmed = await showDialog<bool>(
+                      context: context,
+                      builder: (ctx) => StatefulBuilder(
+                        builder: (ctx, setDialogState) => AlertDialog(
+                          title: Text('Migrate "${game.name}" to Steam'),
+                          content: SizedBox(
+                            width: 420,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                TextField(
+                                  controller: appIdCtrl,
+                                  keyboardType: TextInputType.number,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Steam AppID *',
+                                    hintText: 'e.g. 900270 for Reventure',
+                                    helperText:
+                                        'Preserves all snapshots, branches, and tracking rules',
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                CheckboxListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  title: const Text('Fetch Steam cover artwork'),
+                                  value: fetchCover,
+                                  onChanged: (v) => setDialogState(
+                                    () => fetchCover = v ?? true,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(ctx, false),
+                              child: const Text('Cancel'),
+                            ),
+                            FilledButton(
+                              onPressed: () => Navigator.pop(ctx, true),
+                              child: const Text('Migrate to Steam'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                    if (confirmed == true && appIdCtrl.text.trim().isNotEmpty) {
+                      await appState.migrateSelectedGameToSteam(
+                        steamAppId: appIdCtrl.text.trim(),
+                        fetchCover: fetchCover,
+                      );
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              'Linked "${game.name}" to Steam AppID ${appIdCtrl.text.trim()}.',
+                            ),
+                          ),
+                        );
+                      }
+                    }
+                  },
+                ),
               IconButton(
                 icon: const Icon(Icons.delete_outline, color: AppTheme.statusError),
                 tooltip: 'Remove Game from Library',

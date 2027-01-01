@@ -40,7 +40,7 @@ class DatabaseHelper {
     _database = await factory.openDatabase(
       dbPath,
       options: OpenDatabaseOptions(
-        version: 4,
+        version: 5,
         onConfigure: (db) async {
           await db.execute('PRAGMA foreign_keys = ON');
         },
@@ -64,6 +64,7 @@ class DatabaseHelper {
         executable_path TEXT,
         platform TEXT NOT NULL,
         repository_status TEXT NOT NULL,
+        compress_blobs INTEGER NOT NULL DEFAULT 1,
         last_snapshot_at TEXT,
         created_at TEXT NOT NULL
       )
@@ -225,6 +226,16 @@ class DatabaseHelper {
         'snapshots',
         'tags',
         "TEXT NOT NULL DEFAULT '[]'",
+      );
+    }
+    if (oldVersion < 5) {
+      // Preserve legacy games as uncompressed until explicitly migrated;
+      // newly created games default to compressBlobs = true.
+      await _tryAddColumn(
+        db,
+        'games',
+        'compress_blobs',
+        'INTEGER NOT NULL DEFAULT 0',
       );
     }
   }

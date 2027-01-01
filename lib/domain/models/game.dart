@@ -76,6 +76,7 @@ class Game {
   final String? executablePath;
   final GamePlatform platform;
   final RepositoryStatus repositoryStatus;
+  final bool compressBlobs;
   final DateTime? lastSnapshotAt;
   final DateTime createdAt;
 
@@ -90,6 +91,7 @@ class Game {
     this.executablePath,
     this.platform = GamePlatform.windows,
     this.repositoryStatus = RepositoryStatus.none,
+    this.compressBlobs = true,
     this.lastSnapshotAt,
     required this.createdAt,
   });
@@ -109,6 +111,7 @@ class Game {
     bool clearExecutablePath = false,
     GamePlatform? platform,
     RepositoryStatus? repositoryStatus,
+    bool? compressBlobs,
     DateTime? lastSnapshotAt,
     bool clearLastSnapshotAt = false,
     DateTime? createdAt,
@@ -126,6 +129,7 @@ class Game {
           clearExecutablePath ? null : (executablePath ?? this.executablePath),
       platform: platform ?? this.platform,
       repositoryStatus: repositoryStatus ?? this.repositoryStatus,
+      compressBlobs: compressBlobs ?? this.compressBlobs,
       lastSnapshotAt:
           clearLastSnapshotAt ? null : (lastSnapshotAt ?? this.lastSnapshotAt),
       createdAt: createdAt ?? this.createdAt,
@@ -143,6 +147,7 @@ class Game {
         'executable_path': executablePath,
         'platform': platform.id,
         'repository_status': repositoryStatus.id,
+        'compress_blobs': compressBlobs ? 1 : 0,
         'last_snapshot_at': lastSnapshotAt?.toUtc().toIso8601String(),
         'created_at': createdAt.toUtc().toIso8601String(),
       };
@@ -159,6 +164,7 @@ class Game {
         platform: GamePlatform.fromId(map['platform'] as String),
         repositoryStatus:
             RepositoryStatus.fromId(map['repository_status'] as String),
+        compressBlobs: ((map['compress_blobs'] as int?) ?? 1) == 1,
         lastSnapshotAt: map['last_snapshot_at'] != null
             ? DateTime.parse(map['last_snapshot_at'] as String).toUtc()
             : null,

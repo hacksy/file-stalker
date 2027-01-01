@@ -204,6 +204,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         });
                       },
                     ),
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.compress, size: 18),
+                      label: const Text('Compress Blobs (Migrate)'),
+                      onPressed: () async {
+                        final res = await widget.appState
+                            .migrateSelectedRepositoryCompression();
+                        if (!mounted || res == null) return;
+                        setState(() {
+                          _integrityStatus =
+                              'Compressed ${res.migratedCount} blob(s), saved ${_fmtBytes(res.bytesSaved)}. Images stayed raw.';
+                        });
+                      },
+                    ),
                   ],
                 ),
                 if (widget.appState.selectedStorageStats != null) ...[
