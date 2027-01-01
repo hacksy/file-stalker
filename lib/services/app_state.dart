@@ -25,6 +25,7 @@ import 'dart_viewer_registry.dart';
 import 'export_service.dart';
 import 'file_tracker_service.dart';
 import 'game_library_service.dart';
+import 'game_profile_database_service.dart';
 import 'lua_viewer_service.dart';
 import 'pattern_matcher.dart';
 import 'previewer_plugin_registry.dart';
@@ -52,6 +53,7 @@ class AppState extends ChangeNotifier {
   late final PreviewerPluginRegistry previewerPluginRegistry;
   late final WebExportService webExportService;
   late final SaveDatabaseImporterService saveDatabaseImporter;
+  late final GameProfileDatabaseService gameProfileDb;
   late final WindowsRegistryWatcher registryWatcher;
   late final SteamRunningGameService steamRunningGameService;
 
@@ -144,6 +146,8 @@ class AppState extends ChangeNotifier {
       layout: layout,
       versionEngine: versionEngine,
     );
+    gameProfileDb = GameProfileDatabaseService(layout.profilesDir);
+    await gameProfileDb.load();
     registryWatcher = WindowsRegistryWatcher(
       onlyWhenActiveGame: trackRegistryOnlyWhenActiveGame,
     );
@@ -273,6 +277,35 @@ class AppState extends ChangeNotifier {
         author: authorName,
       );
       if (res.repository != null) {
+        // Prefill tags, matching local save paths, exclusions, and registry keys
+        // from the standalone `profiles/game_profiles.json` database if found.
+        final profile = await gameProfileDb.findBySteamAppId(discovered.appId);
+        if (profile != null) {
+          final prefill = await gameProfileDb.buildPrefill(profile);
+          if (prefill.tags.isNotEmpty) {
+            await libraryService.updateGameTags(res.game, prefill.tags);
+          }
+          for (final savePath in prefill.existingPaths) {
+            await versionEngine.addTrackingTarget(
+              repositoryId: res.repository!.id,
+              path: savePath,
+              isDirectory: prefill.isDirectory,
+              excludePatterns: prefill.excludePatterns,
+            );
+          }
+          if (WindowsRegistryTracker.isSupported) {
+            final regDir = Directory(
+              p.join(layout.repoDir(res.repository!.gameReference).path, 'registry'),
+            );
+            for (final regKey in prefill.registryKeys) {
+              registryWatcher.registerKey(
+                repositoryId: res.repository!.id,
+                keyPath: regKey,
+                outputDir: regDir,
+              );
+            }
+          }
+        }
         await fileTracker.syncWatchesForRepository(res.repository!.id);
       }
       await reloadGames();

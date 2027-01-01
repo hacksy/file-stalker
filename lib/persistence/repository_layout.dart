@@ -35,6 +35,7 @@ class RepositoryLayout {
   String get databasePath => p.join(rootDir.path, 'database.sqlite');
   Directory get artworkDir => Directory(p.join(rootDir.path, 'artwork'));
   Directory get viewersDir => Directory(p.join(rootDir.path, 'viewers'));
+  Directory get profilesDir => Directory(p.join(rootDir.path, 'profiles'));
   Directory get repositoriesDir =>
       Directory(p.join(rootDir.path, 'repositories'));
 
@@ -57,6 +58,7 @@ class RepositoryLayout {
     await rootDir.create(recursive: true);
     await artworkDir.create(recursive: true);
     await viewersDir.create(recursive: true);
+    await profilesDir.create(recursive: true);
     await repositoriesDir.create(recursive: true);
   }
 
