@@ -14,24 +14,17 @@ import '../persistence/game_dao.dart';
 import '../persistence/object_store.dart';
 import '../persistence/repository_dao.dart';
 import 'pattern_matcher.dart';
+import 'tracker_service.dart';
 import 'version_engine.dart';
 
-class TrackerEvent {
-  final String repositoryId;
-  final String? message;
-  final bool snapshotCreated;
+export 'tracker_service.dart' show TrackerEvent, TrackerService;
 
-  const TrackerEvent({
-    required this.repositoryId,
-    this.message,
-    this.snapshotCreated = false,
-  });
-}
-
-/// Monitors parent directories of tracked files on Windows, verifies file
-/// stability before reading, compares SHA-256 hashes against the latest
+/// Monitors parent directories of tracked files and recursive folders, verifies
+/// file stability before reading, compares SHA-256 hashes against the latest
 /// snapshot, and triggers debounced automatic snapshots.
-class FileTrackerService {
+class FileTrackerService implements TrackerService {
+  @override
+  String get trackerId => 'file';
   final GameDao _gameDao;
   final RepositoryDao _repoDao;
   final VersionEngine _versionEngine;
@@ -47,9 +40,11 @@ class FileTrackerService {
   /// Repositories for which automatic snapshotting is individually paused.
   final Set<String> pausedRepositoryIds = {};
 
+  @override
   bool isRepositoryPaused(String repositoryId) =>
       pausedRepositoryIds.contains(repositoryId);
 
+  @override
   void setRepositoryPaused(String repositoryId, bool paused) {
     if (paused) {
       pausedRepositoryIds.add(repositoryId);
@@ -67,6 +62,7 @@ class FileTrackerService {
   final Map<String, DateTime> _lastAutoSnapshotAt = {};
 
   final _eventsController = StreamController<TrackerEvent>.broadcast();
+  @override
   Stream<TrackerEvent> get events => _eventsController.stream;
 
   FileTrackerService({
@@ -82,6 +78,7 @@ class FileTrackerService {
   }) : minIntervalRule = minIntervalRule ?? TriggerRule.defaultMinInterval();
 
   /// Starts watching parent directories for all repositories that have tracked files.
+  @override
   Future<void> startAll() async {
     final repos = await _repoDao.getAllRepositories();
     for (final repo in repos) {
@@ -91,6 +88,7 @@ class FileTrackerService {
 
   /// Synchronizes directory watchers for [repositoryId] with its current
   /// list of tracked files and recursive folder tracking targets.
+  @override
   Future<void> syncWatchesForRepository(String repositoryId) async {
     final tracked = await _repoDao.getTrackedFiles(repositoryId);
     final targets = await _repoDao.getTrackingTargets(repositoryId);
@@ -279,6 +277,7 @@ class FileTrackerService {
   ///
   /// Returns `true` if the repository has pending changes compared to the
   /// current branch's head snapshot.
+  @override
   Future<bool> refreshRepository(String repositoryId) async {
     final repo = await _repoDao.getRepositoryById(repositoryId);
     if (repo == null) return false;
@@ -378,6 +377,29 @@ class FileTrackerService {
     return prev;
   }
 
+  /// Restores raw [bytes] atomically to [targetPath] on disk.
+  @override
+  Future<void> restoreBytes(String targetPath, List<int> bytes) async {
+    final destFile = File(targetPath);
+    await destFile.parent.create(recursive: true);
+    final tempFile = File(
+      '$targetPath.restore_tmp.${DateTime.now().microsecondsSinceEpoch}',
+    );
+    try {
+      await tempFile.writeAsBytes(bytes, flush: true);
+      if (await destFile.exists()) {
+        await destFile.delete();
+      }
+      await tempFile.rename(targetPath);
+    } catch (_) {
+      if (await tempFile.exists()) {
+        await tempFile.delete();
+      }
+      rethrow;
+    }
+  }
+
+  @override
   Future<void> dispose() async {
     for (final t in _checkTimers.values) {
       t.cancel();
