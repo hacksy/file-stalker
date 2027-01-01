@@ -1,11 +1,12 @@
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 
 import '../../domain/models/annotation.dart';
 import '../../domain/models/tracked_file.dart';
 import '../../domain/models/tracking_target.dart';
 import '../../services/app_state.dart';
+import '../../services/directory_picker_helper.dart';
 import '../theme/app_theme.dart';
 
 class TrackingScreen extends StatefulWidget {
@@ -42,7 +43,7 @@ class _TrackingScreenState extends State<TrackingScreen> {
   }
 
   Future<void> _addFolder() async {
-    final dirPath = await FilePicker.getDirectoryPath();
+    final dirPath = await pickDirectoryPath();
     if (dirPath == null || dirPath.isEmpty) return;
     if (!mounted) return;
     await _openTargetEditor(initialPath: dirPath, initialIsDir: true);
@@ -89,7 +90,7 @@ class _TrackingScreenState extends State<TrackingScreen> {
                     OutlinedButton(
                       onPressed: () async {
                         if (isDir) {
-                          final d = await FilePicker.getDirectoryPath();
+                          final d = await pickDirectoryPath();
                           if (d != null) pathCtrl.text = d;
                         } else {
                           final f = await FilePicker.pickFiles();

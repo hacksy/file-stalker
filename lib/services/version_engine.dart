@@ -65,12 +65,10 @@ class VersionEngine {
   final RepositoryLayout _layout;
 
   VersionEngine({
-    required GameDao gameDao,
-    required RepositoryDao repoDao,
-    required RepositoryLayout layout,
-  })  : _gameDao = gameDao,
-        _repoDao = repoDao,
-        _layout = layout;
+    required this._gameDao,
+    required this._repoDao,
+    required this._layout,
+  });
 
   /// Initializes a new repository for [game]:
   /// 1. Generates its game reference.

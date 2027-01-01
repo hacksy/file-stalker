@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 
 import '../../domain/models/game.dart';
@@ -126,7 +126,7 @@ class GameCard extends StatelessWidget {
       return Image.file(
         File(game.coverImagePath!),
         fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) => _fallbackArt(),
+        errorBuilder: (_, _, _) => _fallbackArt(),
       );
     }
     return _fallbackArt();

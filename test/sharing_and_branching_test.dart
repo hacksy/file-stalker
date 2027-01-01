@@ -237,5 +237,14 @@ return { title = "From Lua" }
     registry.setEnabled('lua:zelda.lua', false);
     preview = await registry.matchAndRun(game: game, snapshot: snap);
     expect(preview?.title, 'From Dart');
+
+    // Disable Dart plugin too -> falls back to game cover image when present!
+    registry.setEnabled('dart:zelda_dart', false);
+    final coverFile = File(p.join(tempRoot.path, 'zelda_cover.png'));
+    await coverFile.writeAsBytes([137, 80, 78, 71]);
+    final gameWithCover = game.copyWith(coverImagePath: coverFile.path);
+    preview = await registry.matchAndRun(game: gameWithCover, snapshot: snap);
+    expect(preview?.engineUsed, 'default-cover');
+    expect(preview?.thumbnailPath, coverFile.path);
   });
 }

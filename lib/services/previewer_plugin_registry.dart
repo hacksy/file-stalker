@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import '../domain/models/game.dart';
 import '../domain/models/lua_viewer.dart';
 import '../domain/models/snapshot.dart';
@@ -139,6 +141,20 @@ class PreviewerPluginRegistry {
       if (!isEnabled('dart:${d.id}')) continue;
       final res = await d.preview(input);
       if (res != null) return res;
+    }
+
+    // 4. Default fallback: show the game's cover image if available.
+    if (game.coverImagePath != null &&
+        game.coverImagePath!.isNotEmpty &&
+        await File(game.coverImagePath!).exists()) {
+      return LuaViewerResult(
+        scriptFileName: 'default_game_cover',
+        matchedKey: viewerKey,
+        title: game.name,
+        subtitle: snapshot.message ?? 'Snapshot ${snapshot.id.substring(0, 8)}',
+        thumbnailPath: game.coverImagePath,
+        engineUsed: 'default-cover',
+      );
     }
 
     return null;

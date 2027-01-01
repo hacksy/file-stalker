@@ -70,19 +70,16 @@ class FileTrackerService {
   Stream<TrackerEvent> get events => _eventsController.stream;
 
   FileTrackerService({
-    required GameDao gameDao,
-    required RepositoryDao repoDao,
-    required VersionEngine versionEngine,
+    required this._gameDao,
+    required this._repoDao,
+    required this._versionEngine,
     this.stabilityDelay = const Duration(milliseconds: 350),
     this.autoSnapshotDebounce =
         const Duration(seconds: TriggerRule.defaultIntervalSeconds),
     this.autoSnapshotEnabled = true,
     this.defaultAuthor = 'Player',
     TriggerRule? minIntervalRule,
-  })  : _gameDao = gameDao,
-        _repoDao = repoDao,
-        _versionEngine = versionEngine,
-        minIntervalRule = minIntervalRule ?? TriggerRule.defaultMinInterval();
+  }) : minIntervalRule = minIntervalRule ?? TriggerRule.defaultMinInterval();
 
   /// Starts watching parent directories for all repositories that have tracked files.
   Future<void> startAll() async {

@@ -65,5 +65,5 @@ class CorruptObjectException extends VaultException {
 }
 
 class DirtyWorkingStateException extends VaultException {
-  const DirtyWorkingStateException(String message) : super(message);
+  const DirtyWorkingStateException(super.message);
 }

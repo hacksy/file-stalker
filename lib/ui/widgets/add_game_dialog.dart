@@ -1,10 +1,11 @@
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../domain/models/game.dart';
 import '../../services/app_state.dart';
+import '../../services/directory_picker_helper.dart';
 import '../../services/steam_discovery_service.dart';
 import '../theme/app_theme.dart';
 
@@ -334,7 +335,7 @@ class _AddGameDialogState extends State<AddGameDialog>
                   )
                 : ListView.separated(
                     itemCount: filtered.length,
-                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    separatorBuilder: (_, _) => const Divider(height: 1),
                     itemBuilder: (context, index) {
                       final g = filtered[index];
                       final isSelected = _selectedSteamGame?.appId == g.appId;
@@ -442,7 +443,7 @@ class _AddGameDialogState extends State<AddGameDialog>
               const SizedBox(width: 8),
               OutlinedButton(
                 onPressed: () async {
-                  final dir = await FilePicker.getDirectoryPath();
+                  final dir = await pickDirectoryPath();
                   if (dir != null) {
                     setState(() {
                       _installDirController.text = dir;
@@ -456,7 +457,7 @@ class _AddGameDialogState extends State<AddGameDialog>
                 icon: const Icon(Icons.create_new_folder_outlined, size: 16),
                 label: const Text('Track Folder'),
                 onPressed: () async {
-                  final dir = await FilePicker.getDirectoryPath();
+                  final dir = await pickDirectoryPath();
                   if (dir != null && !_initialFolders.contains(dir)) {
                     setState(() => _initialFolders.add(dir));
                   }

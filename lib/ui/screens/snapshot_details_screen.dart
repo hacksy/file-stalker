@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 
 import '../../domain/exceptions/vault_exceptions.dart';
@@ -9,6 +9,7 @@ import '../../domain/models/annotation.dart';
 import '../../domain/models/lua_viewer.dart';
 import '../../domain/models/snapshot.dart';
 import '../../services/app_state.dart';
+import '../../services/directory_picker_helper.dart';
 import '../theme/app_theme.dart';
 import '../widgets/preview_widget_renderer.dart';
 
@@ -370,7 +371,7 @@ class SnapshotDetailsPanel extends StatelessWidget {
       ),
     );
     if (proceed != true) return;
-    final destDir = await FilePicker.getDirectoryPath(
+    final destDir = await pickDirectoryPath(
       dialogTitle: 'Select Export Folder',
     );
     if (destDir == null) return;
@@ -389,7 +390,7 @@ class SnapshotDetailsPanel extends StatelessWidget {
   }
 
   Future<void> _handleExportFiles(BuildContext context) async {
-    final destDir = await FilePicker.getDirectoryPath(
+    final destDir = await pickDirectoryPath(
       dialogTitle: 'Select Export Folder for Snapshot Files',
     );
     if (destDir == null) return;

@@ -23,16 +23,12 @@ class GameLibraryService {
   final SteamDiscoveryService _steamDiscovery;
 
   GameLibraryService({
-    required GameDao gameDao,
-    required RepositoryDao repoDao,
-    required RepositoryLayout layout,
-    required VersionEngine versionEngine,
-    required SteamDiscoveryService steamDiscovery,
-  })  : _gameDao = gameDao,
-        _repoDao = repoDao,
-        _layout = layout,
-        _versionEngine = versionEngine,
-        _steamDiscovery = steamDiscovery;
+    required this._gameDao,
+    required this._repoDao,
+    required this._layout,
+    required this._versionEngine,
+    required this._steamDiscovery,
+  });
 
   Future<List<Game>> listGames() => _gameDao.getAllGames();
 

@@ -1,10 +1,11 @@
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../domain/models/game.dart';
 import '../../domain/models/game_pattern.dart';
 import '../../services/app_state.dart';
+import '../../services/directory_picker_helper.dart';
 import '../../services/pattern_matcher.dart';
 import '../theme/app_theme.dart';
 
@@ -179,7 +180,7 @@ class _PatternsScreenState extends State<PatternsScreen> {
   }
 
   Future<void> _exportPatterns() async {
-    final destDir = await FilePicker.getDirectoryPath(
+    final destDir = await pickDirectoryPath(
       dialogTitle: 'Select Folder to Export Game Patterns JSON',
     );
     if (destDir == null) return;
@@ -290,7 +291,7 @@ class _PatternsScreenState extends State<PatternsScreen> {
               : ListView.separated(
                   padding: const EdgeInsets.all(16),
                   itemCount: patterns.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 8),
+                  separatorBuilder: (_, _) => const SizedBox(height: 8),
                   itemBuilder: (context, index) {
                     final pattern = patterns[index];
                     final match = _matches[pattern.id];

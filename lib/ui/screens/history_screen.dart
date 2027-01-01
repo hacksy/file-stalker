@@ -1,9 +1,10 @@
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../domain/exceptions/vault_exceptions.dart';
 import '../../domain/models/snapshot.dart';
 import '../../services/app_state.dart';
+import '../../services/directory_picker_helper.dart';
 import '../theme/app_theme.dart';
 import '../widgets/commit_graph_widget.dart';
 import 'snapshot_details_screen.dart';
@@ -58,7 +59,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   const SizedBox(width: 8),
                   OutlinedButton(
                     onPressed: () async {
-                      final dir = await FilePicker.getDirectoryPath();
+                      final dir = await pickDirectoryPath();
                       if (dir != null) targetDirCtrl.text = dir;
                     },
                     child: const Text('Browse'),
@@ -155,7 +156,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   const SizedBox(width: 8),
                   OutlinedButton(
                     onPressed: () async {
-                      final dir = await FilePicker.getDirectoryPath();
+                      final dir = await pickDirectoryPath();
                       if (dir != null) targetDirCtrl.text = dir;
                     },
                     child: const Text('Browse'),
@@ -211,7 +212,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
     final repo = widget.appState.selectedRepository;
     final game = widget.appState.selectedGame;
     if (repo == null || game == null) return;
-    final destDir = await FilePicker.getDirectoryPath(
+    final destDir = await pickDirectoryPath(
       dialogTitle: 'Select Folder to Save Share Bundle',
     );
     if (destDir == null) return;
@@ -247,7 +248,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
     final game = widget.appState.selectedGame;
     final defaultName =
         '${(game?.name ?? 'history').replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_')}_history.json';
-    final destDir = await FilePicker.getDirectoryPath(
+    final destDir = await pickDirectoryPath(
       dialogTitle: 'Select Folder to Export Snapshot History JSON',
     );
     if (destDir == null) return;
