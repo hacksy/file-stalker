@@ -1,33 +1,117 @@
 import 'game.dart';
 
+/// Defines a single branch inside a [GameProfileEntry] that can track files,
+/// Windows Registry keys, or a combination of both.
+class GameBranchProfile {
+  final String name;
+  final String? description;
+  final List<String> savePaths;
+  final List<String> excludePatterns;
+  final List<String> registryKeys;
+  final bool isDirectory;
+  final List<String> platforms; // empty = default / any platform
+  final List<String> architectures; // empty = default / any architecture (x64, arm64, x86)
+
+  const GameBranchProfile({
+    required this.name,
+    this.description,
+    this.savePaths = const [],
+    this.excludePatterns = const [],
+    this.registryKeys = const [],
+    this.isDirectory = true,
+    this.platforms = const [],
+    this.architectures = const [],
+  });
+
+  bool matchesEnvironment({String? osTag, String? architecture}) {
+    if (platforms.isNotEmpty && osTag != null) {
+      if (!platforms.any((p) => p.toLowerCase() == osTag.toLowerCase())) {
+        return false;
+      }
+    }
+    if (architectures.isNotEmpty && architecture != null) {
+      if (!architectures
+          .any((a) => a.toLowerCase() == architecture.toLowerCase())) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  Map<String, dynamic> toJson() => {
+        'name': name,
+        if (description != null) 'description': description,
+        if (savePaths.isNotEmpty) 'savePaths': savePaths,
+        if (excludePatterns.isNotEmpty) 'excludePatterns': excludePatterns,
+        if (registryKeys.isNotEmpty) 'registryKeys': registryKeys,
+        'isDirectory': isDirectory,
+        if (platforms.isNotEmpty) 'platforms': platforms,
+        if (architectures.isNotEmpty) 'architectures': architectures,
+      };
+
+  factory GameBranchProfile.fromJson(Map<String, dynamic> json) {
+    List<String> list(String key) =>
+        ((json[key] as List?) ?? const []).map((e) => e.toString()).toList();
+    return GameBranchProfile(
+      name: json['name'] as String,
+      description: json['description'] as String?,
+      savePaths: list('savePaths'),
+      excludePatterns: list('excludePatterns'),
+      registryKeys: list('registryKeys'),
+      isDirectory: (json['isDirectory'] as bool?) ?? true,
+      platforms: list('platforms'),
+      architectures: list('architectures'),
+    );
+  }
+}
+
 /// Platform-specific tracking defaults inside a [GameProfileEntry].
 class GamePlatformProfile {
   final List<String> savePaths;
   final List<String> excludePatterns;
   final List<String> registryKeys;
+  final List<String> architectures; // optional: x64, arm64, x86 (empty = any)
+  final List<GameBranchProfile> branches; // optional per-branch files/regedit
   final bool isDirectory;
 
   const GamePlatformProfile({
     this.savePaths = const [],
     this.excludePatterns = const [],
     this.registryKeys = const [],
+    this.architectures = const [],
+    this.branches = const [],
     this.isDirectory = true,
   });
+
+  bool matchesArchitecture(String? architecture) {
+    if (architectures.isEmpty || architecture == null) return true;
+    return architectures
+        .any((a) => a.toLowerCase() == architecture.toLowerCase());
+  }
 
   Map<String, dynamic> toJson() => {
         'savePaths': savePaths,
         'excludePatterns': excludePatterns,
         if (registryKeys.isNotEmpty) 'registryKeys': registryKeys,
+        if (architectures.isNotEmpty) 'architectures': architectures,
+        if (branches.isNotEmpty)
+          'branches': branches.map((b) => b.toJson()).toList(),
         'isDirectory': isDirectory,
       };
 
   factory GamePlatformProfile.fromJson(Map<String, dynamic> json) {
     List<String> list(String key) =>
         ((json[key] as List?) ?? const []).map((e) => e.toString()).toList();
+    final rawBranches = (json['branches'] as List?) ?? const [];
     return GamePlatformProfile(
       savePaths: list('savePaths'),
       excludePatterns: list('excludePatterns'),
       registryKeys: list('registryKeys'),
+      architectures: list('architectures'),
+      branches: rawBranches
+          .whereType<Map<String, dynamic>>()
+          .map(GameBranchProfile.fromJson)
+          .toList(),
       isDirectory: (json['isDirectory'] as bool?) ?? true,
     );
   }
@@ -42,6 +126,8 @@ class GameProfileEntry {
   final String? steamAppId;
   final GameProviderType provider;
   final List<String> tags;
+  final List<String> defaultArchitectures; // optional: x64, arm64, x86 (empty = any)
+  final List<GameBranchProfile> branches; // optional cross-platform branch defs
   final Map<String, GamePlatformProfile> platforms;
   final String? notes;
 
@@ -51,6 +137,8 @@ class GameProfileEntry {
     this.steamAppId,
     this.provider = GameProviderType.steam,
     this.tags = const [],
+    this.defaultArchitectures = const [],
+    this.branches = const [],
     this.platforms = const {},
     this.notes,
   });
@@ -64,6 +152,10 @@ class GameProfileEntry {
         if (steamAppId != null) 'steamAppId': steamAppId,
         'provider': provider.id,
         'tags': tags,
+        if (defaultArchitectures.isNotEmpty)
+          'architectures': defaultArchitectures,
+        if (branches.isNotEmpty)
+          'branches': branches.map((b) => b.toJson()).toList(),
         'platforms': platforms.map((k, v) => MapEntry(k, v.toJson())),
         if (notes != null) 'notes': notes,
       };
@@ -79,6 +171,7 @@ class GameProfileEntry {
         }
       });
     }
+    final rawBranches = (json['branches'] as List?) ?? const [];
     return GameProfileEntry(
       id: json['id'] as String,
       name: json['name'] as String,
@@ -86,6 +179,13 @@ class GameProfileEntry {
       provider: GameProviderType.fromId((json['provider'] as String?) ?? 'other'),
       tags: ((json['tags'] as List?) ?? const [])
           .map((e) => e.toString())
+          .toList(),
+      defaultArchitectures: ((json['architectures'] as List?) ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+      branches: rawBranches
+          .whereType<Map<String, dynamic>>()
+          .map(GameBranchProfile.fromJson)
           .toList(),
       platforms: platforms,
       notes: json['notes'] as String?,

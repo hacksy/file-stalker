@@ -6,6 +6,27 @@ import 'package:path/path.dart' as p;
 import '../domain/models/game_profile.dart';
 import 'pattern_matcher.dart';
 
+/// Resolved branch prefill suggestions produced from a [GameBranchProfile].
+class GameBranchPrefill {
+  final String name;
+  final String? description;
+  final List<String> resolvedPaths;
+  final List<String> existingPaths;
+  final List<String> excludePatterns;
+  final List<String> registryKeys;
+  final bool isDirectory;
+
+  const GameBranchPrefill({
+    required this.name,
+    this.description,
+    required this.resolvedPaths,
+    required this.existingPaths,
+    required this.excludePatterns,
+    required this.registryKeys,
+    required this.isDirectory,
+  });
+}
+
 /// Resolved prefill suggestions produced from a matching [GameProfileEntry].
 class GameProfilePrefill {
   final GameProfileEntry profile;
@@ -14,6 +35,7 @@ class GameProfilePrefill {
   final List<String> existingPaths;
   final List<String> excludePatterns;
   final List<String> registryKeys;
+  final List<GameBranchPrefill> branches;
   final bool isDirectory;
 
   const GameProfilePrefill({
@@ -23,6 +45,7 @@ class GameProfilePrefill {
     required this.existingPaths,
     required this.excludePatterns,
     required this.registryKeys,
+    this.branches = const [],
     required this.isDirectory,
   });
 }
@@ -143,40 +166,69 @@ class GameProfileDatabaseService {
     return file;
   }
 
-  /// Resolves OS-specific paths and checks which ones exist locally so adding
-  /// a matching Steam/manual game can prefill tags, folders, exclusions, and
-  /// Windows Registry keys automatically.
+  /// Resolves OS-specific and architecture-specific paths and branches so
+  /// adding a matching Steam/manual game can prefill tags, per-branch files,
+  /// exclusions, and Windows Registry keys automatically.
   Future<GameProfilePrefill> buildPrefill(
     GameProfileEntry profile, {
     String? osTag,
+    String? architecture,
     Map<String, String>? environment,
   }) async {
     final tag = osTag ?? PatternMatcher.currentPlatformTag;
     final platformCfg = profile.forPlatform(tag);
-    if (platformCfg == null) {
-      return GameProfilePrefill(
-        profile: profile,
-        tags: profile.tags,
-        resolvedPaths: const [],
-        existingPaths: const [],
-        excludePatterns: const [],
-        registryKeys: const [],
-        isDirectory: true,
-      );
-    }
+
+    final archOk = platformCfg == null ||
+        platformCfg.matchesArchitecture(architecture);
 
     final resolved = <String>[];
     final existing = <String>[];
-    for (final template in platformCfg.savePaths) {
-      final path = PatternMatcher.resolvePathTemplate(
-        template,
-        environment: environment,
-      );
-      resolved.add(path);
-      final exists = platformCfg.isDirectory
-          ? await Directory(path).exists()
-          : await File(path).exists();
-      if (exists) existing.add(path);
+    if (platformCfg != null && archOk) {
+      for (final template in platformCfg.savePaths) {
+        final path = PatternMatcher.resolvePathTemplate(
+          template,
+          environment: environment,
+        );
+        resolved.add(path);
+        final exists = platformCfg.isDirectory
+            ? await Directory(path).exists()
+            : await File(path).exists();
+        if (exists) existing.add(path);
+      }
+    }
+
+    // Collect matching branches from both top-level profile and platform config.
+    final rawBranches = <GameBranchProfile>[
+      ...profile.branches,
+      if (platformCfg != null && archOk) ...platformCfg.branches,
+    ];
+    final branchPrefills = <GameBranchPrefill>[];
+    for (final bp in rawBranches) {
+      if (!bp.matchesEnvironment(osTag: tag, architecture: architecture)) {
+        continue;
+      }
+      final bResolved = <String>[];
+      final bExisting = <String>[];
+      for (final template in bp.savePaths) {
+        final path = PatternMatcher.resolvePathTemplate(
+          template,
+          environment: environment,
+        );
+        bResolved.add(path);
+        final exists = bp.isDirectory
+            ? await Directory(path).exists()
+            : await File(path).exists();
+        if (exists) bExisting.add(path);
+      }
+      branchPrefills.add(GameBranchPrefill(
+        name: bp.name,
+        description: bp.description,
+        resolvedPaths: bResolved,
+        existingPaths: bExisting,
+        excludePatterns: bp.excludePatterns,
+        registryKeys: bp.registryKeys,
+        isDirectory: bp.isDirectory,
+      ));
     }
 
     return GameProfilePrefill(
@@ -184,9 +236,14 @@ class GameProfileDatabaseService {
       tags: profile.tags,
       resolvedPaths: resolved,
       existingPaths: existing,
-      excludePatterns: platformCfg.excludePatterns,
-      registryKeys: platformCfg.registryKeys,
-      isDirectory: platformCfg.isDirectory,
+      excludePatterns: (platformCfg != null && archOk)
+          ? platformCfg.excludePatterns
+          : const [],
+      registryKeys: (platformCfg != null && archOk)
+          ? platformCfg.registryKeys
+          : const [],
+      branches: branchPrefills,
+      isDirectory: platformCfg?.isDirectory ?? true,
     );
   }
 }

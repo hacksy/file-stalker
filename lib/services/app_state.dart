@@ -305,6 +305,43 @@ class AppState extends ChangeNotifier {
               );
             }
           }
+          // Apply per-branch file/regedit tracking configs from profile.
+          for (final bp in prefill.branches) {
+            final existingBranches = await versionEngine.listBranches(
+              res.repository!.id,
+            );
+            if (!existingBranches.any((b) => b.name == bp.name)) {
+              await versionEngine.createBranch(
+                repositoryId: res.repository!.id,
+                branchName: bp.name,
+                description: bp.description,
+              );
+            }
+            for (final savePath in bp.existingPaths) {
+              await versionEngine.addTrackingTarget(
+                repositoryId: res.repository!.id,
+                branchName: bp.name,
+                path: savePath,
+                isDirectory: bp.isDirectory,
+                excludePatterns: bp.excludePatterns,
+              );
+            }
+            if (WindowsRegistryTracker.isSupported) {
+              final regDir = Directory(
+                p.join(
+                  layout.repoDir(res.repository!.gameReference).path,
+                  'registry',
+                ),
+              );
+              for (final regKey in bp.registryKeys) {
+                registryWatcher.registerKey(
+                  repositoryId: res.repository!.id,
+                  keyPath: regKey,
+                  outputDir: regDir,
+                );
+              }
+            }
+          }
         }
         await fileTracker.syncWatchesForRepository(res.repository!.id);
       }
