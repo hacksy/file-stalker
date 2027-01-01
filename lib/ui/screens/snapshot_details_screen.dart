@@ -10,6 +10,7 @@ import '../../domain/models/lua_viewer.dart';
 import '../../domain/models/snapshot.dart';
 import '../../services/app_state.dart';
 import '../theme/app_theme.dart';
+import '../widgets/preview_widget_renderer.dart';
 
 class SnapshotDetailsPanel extends StatelessWidget {
   final AppState appState;
@@ -24,8 +25,82 @@ class SnapshotDetailsPanel extends StatelessWidget {
   });
 
   Future<void> _handleRestore(BuildContext context) async {
+    final repo = appState.selectedRepository;
+    final activeBranch = repo != null
+        ? appState.branches
+            .where((b) => b.name == repo.currentBranch)
+            .firstOrNull
+        : null;
+    final isHead = activeBranch?.headSnapshotId == snapshot.id;
+
+    String? newBranchName;
+    bool createBranch = false;
+
+    if (!isHead) {
+      final branchCtrl = TextEditingController(
+        text: 'restore-${snapshot.id.substring(0, 8)}',
+      );
+      createBranch = true;
+      final proceed = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDialogState) => AlertDialog(
+            title: Text('Restore ${snapshot.id.substring(0, 8)}'),
+            content: SizedBox(
+              width: 440,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'This is not the latest snapshot on the current branch.',
+                  ),
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Create branching path on restore'),
+                    subtitle: const Text(
+                      'Reuses an existing branch if one already sits on this snapshot',
+                    ),
+                    value: createBranch,
+                    onChanged: (v) => setDialogState(() => createBranch = v),
+                  ),
+                  if (createBranch) ...[
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: branchCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Branch Name',
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('Restore'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (proceed != true) return;
+      newBranchName = branchCtrl.text.trim();
+    }
+
     try {
-      await appState.restoreSnapshot(snapshot.id, confirmOverwrite: false);
+      await appState.restoreSnapshot(
+        snapshot.id,
+        confirmOverwrite: false,
+        createBranchIfNotHead: createBranch,
+        newBranchName: createBranch ? newBranchName : null,
+      );
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -42,7 +117,7 @@ class SnapshotDetailsPanel extends StatelessWidget {
         builder: (ctx) => AlertDialog(
           title: const Text('Overwrite Uncommitted Changes?'),
           content: Text(
-            '${e.message}\n\nRestoring will overwrite current tracked files on disk, preserve all history, and create a new restore snapshot on the current branch.',
+            '${e.message}\n\nRestoring will overwrite current tracked files on disk, preserve all history, and create a new restore snapshot on the active branch.',
           ),
           actions: [
             TextButton(
@@ -57,7 +132,12 @@ class SnapshotDetailsPanel extends StatelessWidget {
         ),
       );
       if (confirm == true) {
-        await appState.restoreSnapshot(snapshot.id, confirmOverwrite: true);
+        await appState.restoreSnapshot(
+          snapshot.id,
+          confirmOverwrite: true,
+          createBranchIfNotHead: createBranch,
+          newBranchName: createBranch ? newBranchName : null,
+        );
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
@@ -224,6 +304,90 @@ class SnapshotDetailsPanel extends StatelessWidget {
     }
   }
 
+  Future<void> _editTags(BuildContext context) async {
+    final ctrl = TextEditingController(text: snapshot.tags.join(', '));
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Edit Snapshot Tags'),
+        content: TextField(
+          controller: ctrl,
+          decoration: const InputDecoration(
+            labelText: 'Tags (comma-separated)',
+            hintText: 'boss, backup, mod, ending',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Save Tags'),
+          ),
+        ],
+      ),
+    );
+    if (saved == true) {
+      final tags = ctrl.text
+          .split(',')
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
+      await appState.updateSnapshotTags(snapshot.id, tags);
+    }
+  }
+
+  Future<void> _handlePatternExport(BuildContext context) async {
+    final patternCtrl =
+        TextEditingController(text: '{filename}{autoincrement:5}{ext}');
+    final proceed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Export Files with Pattern'),
+        content: SizedBox(
+          width: 440,
+          child: TextField(
+            controller: patternCtrl,
+            decoration: const InputDecoration(
+              labelText: 'Filename Pattern',
+              helperText:
+                  'Tokens: {filename}, {ext}, {name}, {branch}, {snapshot}, {autoincrement:5}',
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Choose Folder & Export'),
+          ),
+        ],
+      ),
+    );
+    if (proceed != true) return;
+    final destDir = await FilePicker.getDirectoryPath(
+      dialogTitle: 'Select Export Folder',
+    );
+    if (destDir == null) return;
+    final written = await appState.exportSnapshotWithPattern(
+      snapshot: snapshot,
+      destinationDirPath: destDir,
+      pattern: patternCtrl.text.trim().isEmpty
+          ? '{filename}{autoincrement:5}{ext}'
+          : patternCtrl.text.trim(),
+    );
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Exported ${written.length} file(s) to $destDir')),
+      );
+    }
+  }
+
   Future<void> _handleExportFiles(BuildContext context) async {
     final destDir = await FilePicker.getDirectoryPath(
       dialogTitle: 'Select Export Folder for Snapshot Files',
@@ -278,14 +442,45 @@ class SnapshotDetailsPanel extends StatelessWidget {
               ),
               if (!snapshot.isOrigin) ...[
                 IconButton(
+                  icon: Icon(
+                    snapshot.isPinned
+                        ? Icons.push_pin
+                        : Icons.push_pin_outlined,
+                    size: 18,
+                    color: snapshot.isPinned ? AppTheme.statusPending : null,
+                  ),
+                  tooltip: snapshot.isPinned
+                      ? 'Unpin Snapshot (Protected)'
+                      : 'Pin / Lock Snapshot',
+                  onPressed: () => appState.toggleSnapshotPinned(snapshot),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.label_outline, size: 18),
+                  tooltip: 'Edit Tags',
+                  onPressed: () => _editTags(context),
+                ),
+                IconButton(
                   icon: const Icon(Icons.edit_note, size: 20),
                   tooltip: 'Edit Annotation / Message',
                   onPressed: () => _editAnnotation(context),
                 ),
-                IconButton(
+                PopupMenuButton<String>(
+                  tooltip: 'Export Options',
                   icon: const Icon(Icons.folder_zip_outlined, size: 18),
-                  tooltip: 'Export Snapshot Files',
-                  onPressed: () => _handleExportFiles(context),
+                  onSelected: (v) {
+                    if (v == 'normal') _handleExportFiles(context);
+                    if (v == 'pattern') _handlePatternExport(context);
+                  },
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(
+                      value: 'normal',
+                      child: Text('Export Snapshot Files (Preserve Folders)'),
+                    ),
+                    PopupMenuItem(
+                      value: 'pattern',
+                      child: Text('Export with Pattern ({autoincrement})...'),
+                    ),
+                  ],
                 ),
                 IconButton(
                   icon: const Icon(
@@ -314,6 +509,38 @@ class SnapshotDetailsPanel extends StatelessWidget {
             'Timestamp',
             DateFormat.yMMMd().add_Hms().format(snapshot.timestamp.toLocal()),
           ),
+          if (snapshot.tags.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: snapshot.tags
+                  .map((tag) => Chip(
+                        label: Text('#$tag', style: const TextStyle(fontSize: 10)),
+                        visualDensity: VisualDensity.compact,
+                        padding: EdgeInsets.zero,
+                      ))
+                  .toList(),
+            ),
+          ],
+          if (appState.lastRestoreSnapshotId != null && !snapshot.isOrigin) ...[
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                icon: const Icon(Icons.undo, size: 16),
+                label: const Text('Undo Last Restore'),
+                onPressed: () async {
+                  await appState.undoLastRestore();
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Undid last restore.')),
+                    );
+                  }
+                },
+              ),
+            ),
+          ],
           if (snapshot.annotation != null) ...[
             const Divider(height: 20),
             Row(
@@ -406,6 +633,42 @@ class SnapshotDetailsPanel extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(fontSize: 12),
                       ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.difference_outlined, size: 15),
+                      tooltip: 'View Text / Hex Diff',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () async {
+                        final textDiff = await appState.diffFileContent(
+                          before: e.before,
+                          after: e.after,
+                        );
+                        if (!context.mounted) return;
+                        await showDialog<void>(
+                          context: context,
+                          builder: (ctx) => AlertDialog(
+                            title: Text('Diff — ${e.fileName}'),
+                            content: SizedBox(
+                              width: 520,
+                              child: SingleChildScrollView(
+                                child: SelectableText(
+                                  textDiff,
+                                  style: const TextStyle(
+                                    fontFamily: 'monospace',
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(ctx),
+                                child: const Text('Close'),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
                     ),
                   ],
                 ),
@@ -653,7 +916,33 @@ class _LuaSnapshotPreviewSectionState
         ],
         if (_result != null) ...[
           const SizedBox(height: 8),
-          Card(
+          if (_result!.customWidget != null)
+            Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  maxWidth: 400,
+                  maxHeight: 400,
+                ),
+                child: _result!.customWidget!,
+              ),
+            )
+          else if (_result!.widgetTree != null)
+            Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  maxWidth: 400,
+                  maxHeight: 400,
+                ),
+                child: PreviewWidgetRenderer(
+                  tree: _result!.widgetTree!,
+                  snapshotFiles: widget.snapshot.fileTree
+                      .map((e) => e.toJson())
+                      .toList(),
+                ),
+              ),
+            )
+          else
+            Card(
             color: AppTheme.bgElevated,
             child: Padding(
               padding: const EdgeInsets.all(12),

@@ -40,7 +40,7 @@ class DatabaseHelper {
     _database = await factory.openDatabase(
       dbPath,
       options: OpenDatabaseOptions(
-        version: 3,
+        version: 4,
         onConfigure: (db) async {
           await db.execute('PRAGMA foreign_keys = ON');
         },
@@ -108,6 +108,8 @@ class DatabaseHelper {
         author TEXT NOT NULL,
         message TEXT,
         is_origin INTEGER NOT NULL DEFAULT 0,
+        is_pinned INTEGER NOT NULL DEFAULT 0,
+        tags TEXT NOT NULL DEFAULT '[]',
         FOREIGN KEY (repository_id) REFERENCES repositories(id) ON DELETE CASCADE
       )
     ''');
@@ -210,6 +212,20 @@ class DatabaseHelper {
     }
     if (oldVersion < 3) {
       await _tryAddColumn(db, 'games', 'viewer_key', 'TEXT');
+    }
+    if (oldVersion < 4) {
+      await _tryAddColumn(
+        db,
+        'snapshots',
+        'is_pinned',
+        'INTEGER NOT NULL DEFAULT 0',
+      );
+      await _tryAddColumn(
+        db,
+        'snapshots',
+        'tags',
+        "TEXT NOT NULL DEFAULT '[]'",
+      );
     }
   }
 

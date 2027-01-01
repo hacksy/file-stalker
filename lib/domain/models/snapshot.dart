@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'annotation.dart';
 
 /// A single file entry inside a snapshot's immutable file tree.
@@ -53,6 +55,8 @@ class Snapshot {
   final String author;
   final String? message;
   final bool isOrigin;
+  final bool isPinned;
+  final List<String> tags;
   final List<SnapshotFileEntry> fileTree;
   final SnapshotAnnotation? annotation;
 
@@ -65,6 +69,8 @@ class Snapshot {
     required this.author,
     this.message,
     this.isOrigin = false,
+    this.isPinned = false,
+    this.tags = const [],
     this.fileTree = const [],
     this.annotation,
   });
@@ -74,6 +80,8 @@ class Snapshot {
     bool clearParentId = false,
     String? message,
     bool clearMessage = false,
+    bool? isPinned,
+    List<String>? tags,
     List<SnapshotFileEntry>? fileTree,
     SnapshotAnnotation? annotation,
   }) {
@@ -86,6 +94,8 @@ class Snapshot {
       author: author,
       message: clearMessage ? null : (message ?? this.message),
       isOrigin: isOrigin,
+      isPinned: isPinned ?? this.isPinned,
+      tags: tags ?? this.tags,
       fileTree: fileTree ?? this.fileTree,
       annotation: annotation ?? this.annotation,
     );
@@ -100,25 +110,38 @@ class Snapshot {
         'author': author,
         'message': message,
         'is_origin': isOrigin ? 1 : 0,
+        'is_pinned': isPinned ? 1 : 0,
+        'tags': jsonEncode(tags),
       };
 
   factory Snapshot.fromMap(
     Map<String, dynamic> map, {
     List<SnapshotFileEntry> fileTree = const [],
     SnapshotAnnotation? annotation,
-  }) =>
-      Snapshot(
-        id: map['id'] as String,
-        repositoryId: map['repository_id'] as String,
-        parentId: map['parent_id'] as String?,
-        timestamp: DateTime.parse(map['timestamp'] as String).toUtc(),
-        branch: map['branch'] as String,
-        author: map['author'] as String,
-        message: map['message'] as String?,
-        isOrigin: (map['is_origin'] as int) == 1,
-        fileTree: fileTree,
-        annotation: annotation,
-      );
+  }) {
+    List<String> parsedTags = const [];
+    final rawTags = map['tags'] as String?;
+    if (rawTags != null && rawTags.isNotEmpty) {
+      final decoded = jsonDecode(rawTags);
+      if (decoded is List) {
+        parsedTags = decoded.map((e) => e.toString()).toList();
+      }
+    }
+    return Snapshot(
+      id: map['id'] as String,
+      repositoryId: map['repository_id'] as String,
+      parentId: map['parent_id'] as String?,
+      timestamp: DateTime.parse(map['timestamp'] as String).toUtc(),
+      branch: map['branch'] as String,
+      author: map['author'] as String,
+      message: map['message'] as String?,
+      isOrigin: (map['is_origin'] as int) == 1,
+      isPinned: ((map['is_pinned'] as int?) ?? 0) == 1,
+      tags: parsedTags,
+      fileTree: fileTree,
+      annotation: annotation,
+    );
+  }
 }
 
 enum DiffStatus {

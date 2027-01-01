@@ -122,6 +122,69 @@ class _TrackingScreenState extends State<TrackingScreen> {
                         'Supports globs, extensions, relative paths, or folder names',
                   ),
                 ),
+                if (isDir) ...[
+                  const SizedBox(height: 10),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      icon: const Icon(Icons.preview_outlined, size: 16),
+                      label: const Text('Dry-Run Preview Rules'),
+                      onPressed: () async {
+                        final patterns = excludesCtrl.text
+                            .split(',')
+                            .map((e) => e.trim())
+                            .where((e) => e.isNotEmpty)
+                            .toList();
+                        final dry = await appState.dryRunTrackingRules(
+                          directoryPath: pathCtrl.text.trim(),
+                          excludePatterns: patterns,
+                        );
+                        if (!ctx.mounted) return;
+                        await showDialog<void>(
+                          context: ctx,
+                          builder: (dCtx) => AlertDialog(
+                            title: Text(
+                              'Dry-Run: ${dry.included.length} tracked, ${dry.excluded.length} excluded',
+                            ),
+                            content: SizedBox(
+                              width: 440,
+                              height: 300,
+                              child: ListView(
+                                children: [
+                                  const Text(
+                                    'Included:',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                      color: AppTheme.statusClean,
+                                    ),
+                                  ),
+                                  for (final f in dry.included.take(40))
+                                    Text('+ $f', style: const TextStyle(fontSize: 11)),
+                                  const SizedBox(height: 10),
+                                  const Text(
+                                    'Excluded:',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                      color: AppTheme.statusError,
+                                    ),
+                                  ),
+                                  for (final f in dry.excluded.take(40))
+                                    Text('- $f', style: const TextStyle(fontSize: 11)),
+                                ],
+                              ),
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(dCtx),
+                                child: const Text('Close'),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
@@ -312,6 +375,22 @@ class _TrackingScreenState extends State<TrackingScreen> {
                 ],
               ),
               const Spacer(),
+              OutlinedButton.icon(
+                icon: Icon(
+                  appState.isSelectedGamePaused
+                      ? Icons.play_arrow
+                      : Icons.pause,
+                  size: 18,
+                  color: appState.isSelectedGamePaused
+                      ? AppTheme.statusPending
+                      : null,
+                ),
+                label: Text(
+                  appState.isSelectedGamePaused ? 'Resume Auto' : 'Pause Auto',
+                ),
+                onPressed: appState.togglePauseSelectedGame,
+              ),
+              const SizedBox(width: 8),
               OutlinedButton.icon(
                 icon: const Icon(Icons.refresh, size: 18),
                 label: const Text('Refresh'),

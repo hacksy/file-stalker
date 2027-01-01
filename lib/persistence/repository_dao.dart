@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../domain/models/annotation.dart';
@@ -231,6 +233,28 @@ class RepositoryDao {
     );
   }
 
+  Future<void> renameBranch({
+    required String repositoryId,
+    required String oldName,
+    required String newName,
+  }) async {
+    final db = await _dbHelper.database;
+    await db.transaction((txn) async {
+      await txn.update(
+        'branches',
+        {'name': newName},
+        where: 'repository_id = ? AND name = ?',
+        whereArgs: [repositoryId, oldName],
+      );
+      await txn.update(
+        'repositories',
+        {'current_branch': newName},
+        where: 'id = ? AND current_branch = ?',
+        whereArgs: [repositoryId, oldName],
+      );
+    });
+  }
+
   // --- Snapshot Editing & Pruning ---
 
   Future<void> updateSnapshotMessage(String snapshotId, String? message) async {
@@ -238,6 +262,26 @@ class RepositoryDao {
     await db.update(
       'snapshots',
       {'message': message},
+      where: 'id = ?',
+      whereArgs: [snapshotId],
+    );
+  }
+
+  Future<void> updateSnapshotPinned(String snapshotId, bool isPinned) async {
+    final db = await _dbHelper.database;
+    await db.update(
+      'snapshots',
+      {'is_pinned': isPinned ? 1 : 0},
+      where: 'id = ?',
+      whereArgs: [snapshotId],
+    );
+  }
+
+  Future<void> updateSnapshotTags(String snapshotId, List<String> tags) async {
+    final db = await _dbHelper.database;
+    await db.update(
+      'snapshots',
+      {'tags': jsonEncode(tags)},
       where: 'id = ?',
       whereArgs: [snapshotId],
     );

@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 
 import '../../services/app_state.dart';
 import '../theme/app_theme.dart';
+import 'gallery_screen.dart';
 import 'history_screen.dart';
 import 'library_screen.dart';
 import 'patterns_screen.dart';
+import 'plugins_screen.dart';
 import 'settings_screen.dart';
 import 'tracking_screen.dart';
 
@@ -34,8 +36,10 @@ class _HomeShellState extends State<HomeShell> {
         final pages = [
           LibraryScreen(appState: widget.appState),
           HistoryScreen(appState: widget.appState),
+          GalleryScreen(appState: widget.appState),
           TrackingScreen(appState: widget.appState),
           PatternsScreen(appState: widget.appState),
+          PluginsScreen(appState: widget.appState),
           SettingsScreen(appState: widget.appState),
         ];
 
@@ -87,6 +91,11 @@ class _HomeShellState extends State<HomeShell> {
                     label: Text('History'),
                   ),
                   NavigationRailDestination(
+                    icon: Icon(Icons.photo_library_outlined),
+                    selectedIcon: Icon(Icons.photo_library),
+                    label: Text('Gallery'),
+                  ),
+                  NavigationRailDestination(
                     icon: Icon(Icons.track_changes_outlined),
                     selectedIcon: Icon(Icons.track_changes),
                     label: Text('Tracking'),
@@ -95,6 +104,11 @@ class _HomeShellState extends State<HomeShell> {
                     icon: Icon(Icons.radar_outlined),
                     selectedIcon: Icon(Icons.radar),
                     label: Text('Patterns'),
+                  ),
+                  NavigationRailDestination(
+                    icon: Icon(Icons.extension_outlined),
+                    selectedIcon: Icon(Icons.extension),
+                    label: Text('Plugins'),
                   ),
                   NavigationRailDestination(
                     icon: Icon(Icons.settings_outlined),

@@ -460,6 +460,12 @@ class LuaViewerService {
       }
     }
 
+    final widgetTree = map['widget'] is Map
+        ? (map['widget'] as Map).map((k, v) => MapEntry(k.toString(), v))
+        : (map['layout'] is Map
+            ? (map['layout'] as Map).map((k, v) => MapEntry(k.toString(), v))
+            : null);
+
     return LuaViewerResult(
       scriptFileName: scriptFileName,
       matchedKey: matchedKey,
@@ -471,6 +477,7 @@ class LuaViewerService {
       icons: icons,
       details: details,
       links: links,
+      widgetTree: widgetTree,
       engineUsed: engineUsed,
     );
   }

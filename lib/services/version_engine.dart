@@ -9,6 +9,7 @@ import '../domain/models/annotation.dart';
 import '../domain/models/branch.dart';
 import '../domain/models/game.dart';
 import '../domain/models/repository.dart';
+import '../domain/models/retention_policy.dart';
 import '../domain/models/snapshot.dart';
 import '../domain/models/tracked_file.dart';
 import '../domain/models/tracking_target.dart';
@@ -789,6 +790,49 @@ class VersionEngine {
     return updated;
   }
 
+  /// Renames an existing branch, updating `repositories.current_branch` if it
+  /// is currently active and syncing on-disk refs.
+  Future<Branch> renameBranch({
+    required String repositoryId,
+    required String oldName,
+    required String newName,
+  }) async {
+    final trimmedNew = newName.trim();
+    if (trimmedNew.isEmpty) {
+      throw const VaultException('New branch name cannot be empty.');
+    }
+    final repo = await _requireRepository(repositoryId);
+    final existing = await _repoDao.getBranch(repo.id, oldName);
+    if (existing == null) {
+      throw BranchNotFoundException(oldName);
+    }
+    if (oldName == trimmedNew) return existing;
+
+    final clash = await _repoDao.getBranch(repo.id, trimmedNew);
+    if (clash != null) {
+      throw BranchAlreadyExistsException(trimmedNew);
+    }
+
+    await _repoDao.renameBranch(
+      repositoryId: repo.id,
+      oldName: oldName,
+      newName: trimmedNew,
+    );
+
+    final renamed = (await _repoDao.getBranch(repo.id, trimmedNew))!;
+    await _layout.writeBranchRef(repo.gameReference, renamed);
+
+    if (repo.currentBranch == oldName) {
+      final updatedRepo = repo.copyWith(currentBranch: trimmedNew);
+      final game = await _gameDao.getGameById(repo.gameId);
+      if (game != null) {
+        await _layout.writeRepositoryManifest(updatedRepo, game);
+      }
+    }
+
+    return renamed;
+  }
+
   Future<List<Branch>> listBranches(String repositoryId) async {
     await _requireRepository(repositoryId);
     return _repoDao.getBranches(repositoryId);
@@ -994,6 +1038,11 @@ class VersionEngine {
     if (target.isOrigin) {
       throw const VaultException('Cannot delete the vault-origin snapshot.');
     }
+    if (target.isPinned) {
+      throw const VaultException(
+        'Snapshot is pinned/locked. Unpin it before deleting.',
+      );
+    }
 
     final branches = await _repoDao.getBranches(repo.id);
     final headBranches =
@@ -1032,6 +1081,227 @@ class VersionEngine {
     }
 
     return (reparentedChildren: reparented, deletedObjects: deletedObjects);
+  }
+
+  /// Pins or unpins a snapshot so bulk/auto-pruning never deletes it.
+  Future<Snapshot> setSnapshotPinned({
+    required String repositoryId,
+    required String snapshotId,
+    required bool isPinned,
+  }) async {
+    final repo = await _requireRepository(repositoryId);
+    final snap = await _repoDao.getSnapshotById(snapshotId);
+    if (snap == null || snap.repositoryId != repo.id) {
+      throw SnapshotNotFoundException(snapshotId);
+    }
+    await _repoDao.updateSnapshotPinned(snapshotId, isPinned);
+    return (await _repoDao.getSnapshotById(snapshotId))!;
+  }
+
+  /// Replaces the tags list on a snapshot (normalized, trimmed, deduplicated).
+  Future<Snapshot> setSnapshotTags({
+    required String repositoryId,
+    required String snapshotId,
+    required List<String> tags,
+  }) async {
+    final repo = await _requireRepository(repositoryId);
+    final snap = await _repoDao.getSnapshotById(snapshotId);
+    if (snap == null || snap.repositoryId != repo.id) {
+      throw SnapshotNotFoundException(snapshotId);
+    }
+    final clean = tags
+        .map((t) => t.trim().toLowerCase())
+        .where((t) => t.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+    await _repoDao.updateSnapshotTags(snapshotId, clean);
+    return (await _repoDao.getSnapshotById(snapshotId))!;
+  }
+
+  /// Evaluates [policy] and deletes only eligible automatic snapshots,
+  /// always preserving origin, branch HEADs, pinned snapshots, and manual
+  /// snapshots. Returns the number of pruned snapshots and removed blobs.
+  Future<({int prunedSnapshots, int deletedObjects})> applyRetentionPolicy({
+    required String repositoryId,
+    required RetentionPolicy policy,
+    DateTime? now,
+  }) async {
+    if (!policy.enabled) {
+      return (prunedSnapshots: 0, deletedObjects: 0);
+    }
+    final repo = await _requireRepository(repositoryId);
+    final refNow = (now ?? DateTime.now()).toUtc();
+    final snapshots = await _repoDao.getSnapshotsForRepository(repo.id);
+    final branches = await _repoDao.getBranches(repo.id);
+    final headIds = branches.map((b) => b.headSnapshotId).toSet();
+
+    // Only automatic snapshots that are not origin, not pinned, not HEAD
+    final autoSnaps = snapshots
+        .where((s) =>
+            !s.isOrigin &&
+            !s.isPinned &&
+            !headIds.contains(s.id) &&
+            (s.message?.startsWith('Auto-snapshot') ?? false))
+        .toList()
+      ..sort((a, b) => b.timestamp.compareTo(a.timestamp)); // newest first
+
+    final keepIds = <String>{};
+    final keptDayKeys = <String>{};
+    final thinCutoff = refNow.subtract(Duration(days: policy.thinAfterDays));
+
+    for (var i = 0; i < autoSnaps.length; i++) {
+      final s = autoSnaps[i];
+      if (i < policy.keepLastAutoSnapshots) {
+        keepIds.add(s.id);
+        continue;
+      }
+      if (s.timestamp.isBefore(thinCutoff)) {
+        final dayKey =
+            '${s.branch}_${s.timestamp.year}-${s.timestamp.month}-${s.timestamp.day}';
+        if (keptDayKeys.add(dayKey)) {
+          keepIds.add(s.id);
+        }
+      } else {
+        keepIds.add(s.id);
+      }
+    }
+
+    var pruned = 0;
+    for (final s in autoSnaps) {
+      if (!keepIds.contains(s.id)) {
+        await deleteSnapshot(
+          repositoryId: repo.id,
+          snapshotId: s.id,
+          allowDeleteBranchHead: false,
+          gcUnreferencedObjects: false,
+        );
+        pruned++;
+      }
+    }
+
+    final deletedObjects = pruned > 0 ? await collectGarbage(repo.id) : 0;
+    return (prunedSnapshots: pruned, deletedObjects: deletedObjects);
+  }
+
+  /// Computes deduplicated vs. logical disk usage statistics for [repositoryId].
+  Future<StorageStats> getStorageStats(String repositoryId) async {
+    final repo = await _requireRepository(repositoryId);
+    final snapshots = await _repoDao.getSnapshotsForRepository(repo.id);
+    final objectStore = _layout.objectStoreFor(repo.gameReference);
+
+    var logicalBytes = 0;
+    var pinnedCount = 0;
+    final uniqueHashes = <String>{};
+    for (final s in snapshots) {
+      if (s.isPinned) pinnedCount++;
+      for (final f in s.fileTree) {
+        logicalBytes += f.fileSize;
+        uniqueHashes.add(f.sha256Hash.toLowerCase());
+      }
+    }
+
+    final storedHashes = await objectStore.listObjectHashes();
+    var dedupBytes = 0;
+    var unreferenced = 0;
+    for (final hash in storedHashes) {
+      if (!uniqueHashes.contains(hash)) {
+        unreferenced++;
+      }
+      final file = File(objectStore.objectPathForHash(hash));
+      if (await file.exists()) {
+        dedupBytes += await file.length();
+      }
+    }
+
+    return StorageStats(
+      repositoryId: repo.id,
+      totalSnapshots: snapshots.length,
+      pinnedSnapshots: pinnedCount,
+      totalLogicalBytes: logicalBytes,
+      uniqueObjectCount: uniqueHashes.length,
+      storedObjectCount: storedHashes.length,
+      deduplicatedBytes: dedupBytes,
+      unreferencedObjectCount: unreferenced,
+    );
+  }
+
+  /// Dry-run preview for a directory target showing which files will be
+  /// tracked vs. skipped by [excludePatterns].
+  Future<({List<String> included, List<String> excluded})> dryRunTrackingRules({
+    required String directoryPath,
+    required List<String> excludePatterns,
+  }) async {
+    final dir = Directory(directoryPath);
+    if (!await dir.exists()) {
+      return (included: const <String>[], excluded: const <String>[]);
+    }
+    final included = <String>[];
+    final excluded = <String>[];
+    await for (final entity in dir.list(recursive: true, followLinks: false)) {
+      if (entity is! File) continue;
+      final rel = p.relative(entity.path, from: directoryPath);
+      if (PatternMatcher.isExcluded(relativePath: rel, patterns: excludePatterns)) {
+        excluded.add(rel);
+      } else {
+        included.add(rel);
+      }
+    }
+    included.sort();
+    excluded.sort();
+    return (included: included, excluded: excluded);
+  }
+
+  /// Computes a lightweight text or hex diff summary between two snapshot
+  /// file entries using the content-addressed object store.
+  Future<String> diffFileContent({
+    required String repositoryId,
+    required SnapshotFileEntry? before,
+    required SnapshotFileEntry? after,
+    int maxLines = 40,
+  }) async {
+    final repo = await _requireRepository(repositoryId);
+    final store = _layout.objectStoreFor(repo.gameReference);
+
+    final bBytes = before != null && await store.hasObject(before.sha256Hash)
+        ? await store.readObjectBytes(before.sha256Hash)
+        : null;
+    final aBytes = after != null && await store.hasObject(after.sha256Hash)
+        ? await store.readObjectBytes(after.sha256Hash)
+        : null;
+
+    if (bBytes == null && aBytes == null) return 'No data available.';
+
+    try {
+      final bText = bBytes != null ? utf8.decode(bBytes) : '';
+      final aText = aBytes != null ? utf8.decode(aBytes) : '';
+      final bLines = const LineSplitter().convert(bText);
+      final aLines = const LineSplitter().convert(aText);
+      final out = <String>[];
+      final maxLen = bLines.length > aLines.length ? bLines.length : aLines.length;
+      for (var i = 0; i < maxLen && out.length < maxLines; i++) {
+        final bl = i < bLines.length ? bLines[i] : null;
+        final al = i < aLines.length ? aLines[i] : null;
+        if (bl == al) continue;
+        if (bl != null) out.add('- L${i + 1}: $bl');
+        if (al != null) out.add('+ L${i + 1}: $al');
+      }
+      return out.isEmpty ? 'Identical text contents.' : out.join('\n');
+    } catch (_) {
+      // Binary file: show concise hex preview diff.
+      final bLen = bBytes?.length ?? 0;
+      final aLen = aBytes?.length ?? 0;
+      String hexHead(List<int>? bytes) {
+        if (bytes == null || bytes.isEmpty) return '(empty)';
+        return bytes
+            .take(16)
+            .map((b) => b.toRadixString(16).padLeft(2, '0'))
+            .join(' ');
+      }
+      return 'Binary diff ($bLen B -> $aLen B)\n'
+          '- before: ${hexHead(bBytes)}\n'
+          '+ after:  ${hexHead(aBytes)}';
+    }
   }
 
   /// Removes binary blobs from `objects/` that are no longer referenced by any
@@ -1101,14 +1371,22 @@ class VersionEngine {
   ///
   /// - Never silently overwrites dirty files when [confirmOverwrite] is false.
   /// - Preserves repository history.
-  /// - Creates a normal snapshot on the current branch after restoration.
+  /// - When restoring a **non-HEAD** snapshot and [createBranchIfNotHead] is
+  ///   true (or [newBranchName] is provided):
+  ///   - Reuses an existing branch if one already points to [snapshotId]
+  ///     (preventing duplicate branches when restoring to snapshot 1 again).
+  ///   - Otherwise creates the new named branch at [snapshotId] and switches
+  ///     to it.
+  /// - Creates a normal snapshot on the active branch after restoration.
   Future<Snapshot> restoreSnapshot({
     required String repositoryId,
     required String snapshotId,
     required String author,
     bool confirmOverwrite = false,
+    bool createBranchIfNotHead = false,
+    String? newBranchName,
   }) async {
-    final repo = await _requireRepository(repositoryId);
+    var repo = await _requireRepository(repositoryId);
     final targetSnap = await _repoDao.getSnapshotById(snapshotId);
     if (targetSnap == null || targetSnap.repositoryId != repo.id) {
       throw SnapshotNotFoundException(snapshotId);
@@ -1123,10 +1401,43 @@ class VersionEngine {
       );
     }
 
+    final shortId = targetSnap.id.substring(0, 8);
+    final currentBranch = await _repoDao.getBranch(repo.id, repo.currentBranch);
+    final isHead = currentBranch?.headSnapshotId == targetSnap.id;
+
+    if (!isHead && (createBranchIfNotHead || (newBranchName?.trim().isNotEmpty ?? false))) {
+      final branches = await _repoDao.getBranches(repo.id);
+      final existingAtSnap = branches
+          .where((b) => b.headSnapshotId == targetSnap.id)
+          .firstOrNull;
+
+      String targetBranchName;
+      if (existingAtSnap != null) {
+        // Do not duplicate a branch if one already sits on this exact snapshot.
+        targetBranchName = existingAtSnap.name;
+      } else {
+        targetBranchName = (newBranchName?.trim().isNotEmpty ?? false)
+            ? newBranchName!.trim()
+            : 'restore-$shortId';
+        if (branches.any((b) => b.name == targetBranchName)) {
+          targetBranchName =
+              '$targetBranchName-${DateTime.now().millisecondsSinceEpoch % 1000}';
+        }
+        await createBranch(
+          repositoryId: repo.id,
+          branchName: targetBranchName,
+          fromSnapshotId: targetSnap.id,
+          description: 'Restored from $shortId',
+        );
+      }
+
+      repo = repo.copyWith(currentBranch: targetBranchName);
+      await _repoDao.updateRepository(repo);
+    }
+
     final objectStore = _layout.objectStoreFor(repo.gameReference);
     await _applySnapshotTreeToDisk(repo, targetSnap, objectStore);
 
-    final shortId = targetSnap.id.substring(0, 8);
     return createSnapshot(
       repositoryId: repositoryId,
       author: author,

@@ -11,6 +11,7 @@ import '../domain/models/game.dart';
 import '../domain/models/game_pattern.dart';
 import '../domain/models/lua_viewer.dart';
 import '../domain/models/repository.dart';
+import '../domain/models/retention_policy.dart';
 import '../domain/models/snapshot.dart';
 import '../domain/models/tracked_file.dart';
 import '../domain/models/tracking_target.dart';
@@ -26,6 +27,7 @@ import 'file_tracker_service.dart';
 import 'game_library_service.dart';
 import 'lua_viewer_service.dart';
 import 'pattern_matcher.dart';
+import 'previewer_plugin_registry.dart';
 import 'steam_discovery_service.dart';
 import 'version_engine.dart';
 
@@ -43,6 +45,7 @@ class AppState extends ChangeNotifier {
   late final ExportService exportService;
   late final LuaViewerService luaViewerService;
   late final DartViewerRegistry dartViewerRegistry;
+  late final PreviewerPluginRegistry previewerPluginRegistry;
 
   StreamSubscription<TrackerEvent>? _trackerSub;
 
@@ -59,6 +62,9 @@ class AppState extends ChangeNotifier {
   List<Branch> branches = [];
   List<GamePatternDefinition> gamePatterns = [];
   TriggerRule minIntervalRule = TriggerRule.defaultMinInterval();
+  RetentionPolicy retentionPolicy = const RetentionPolicy(); // OFF by default
+  StorageStats? selectedStorageStats;
+  String? lastRestoreSnapshotId;
   bool hasPendingChanges = false;
 
   String authorName = 'Player';
@@ -113,6 +119,10 @@ class AppState extends ChangeNotifier {
     exportService = ExportService(layout);
     luaViewerService = LuaViewerService(layout.viewersDir);
     dartViewerRegistry = DartViewerRegistry();
+    previewerPluginRegistry = PreviewerPluginRegistry(
+      luaService: luaViewerService,
+      dartRegistry: dartViewerRegistry,
+    );
 
     await repoDao.seedBuiltInGamePatterns();
     await _loadGlobalConfig();
@@ -188,6 +198,7 @@ class AppState extends ChangeNotifier {
       trackingTargets = [];
       snapshots = [];
       branches = [];
+      selectedStorageStats = null;
       hasPendingChanges = false;
       return;
     }
@@ -197,6 +208,7 @@ class AppState extends ChangeNotifier {
     trackingTargets = await repoDao.getTrackingTargets(repo.id);
     snapshots = await versionEngine.getAllSnapshots(repo.id);
     branches = await versionEngine.listBranches(repo.id);
+    selectedStorageStats = await versionEngine.getStorageStats(repo.id);
     hasPendingChanges = await versionEngine.hasPendingChanges(repo.id);
   }
 
@@ -571,6 +583,75 @@ class AppState extends ChangeNotifier {
     return luaViewerService.importScript(sourceFilePath);
   }
 
+  Future<File?> exportShareBundle({
+    required String scope,
+    required String destinationFilePath,
+    Snapshot? singleSnapshot,
+    String? branchName,
+  }) async {
+    final game = selectedGame;
+    final repo = selectedRepository;
+    if (game == null || repo == null) return null;
+
+    List<Snapshot> exportSnaps;
+    List<Branch> exportBranches;
+    if (scope == 'snapshot' && singleSnapshot != null) {
+      exportSnaps = [singleSnapshot];
+      exportBranches = const [];
+    } else if (scope == 'branch' && branchName != null) {
+      exportSnaps = await versionEngine.getBranchHistory(repo.id, branchName);
+      exportBranches = branches.where((b) => b.name == branchName).toList();
+    } else {
+      exportSnaps = snapshots;
+      exportBranches = branches;
+    }
+
+    return exportService.exportShareBundle(
+      scope: scope,
+      game: game,
+      repository: repo,
+      snapshots: exportSnaps,
+      branches: exportBranches,
+      destinationFilePath: destinationFilePath,
+    );
+  }
+
+  Future<int> importShareBundle(String sourceFilePath) async {
+    final repo = selectedRepository;
+    if (repo == null) return 0;
+    final parsed = await exportService.parseAndRestoreShareBundle(
+      sourceFilePath: sourceFilePath,
+      targetRepository: repo,
+    );
+    for (final snap in parsed.snapshots) {
+      final exists = await repoDao.getSnapshotById(snap.id);
+      if (exists == null) {
+        await repoDao.insertSnapshot(snap);
+      }
+    }
+    for (final b in parsed.branches) {
+      await repoDao.upsertBranch(b);
+    }
+    await _loadSelectedRepositoryDetails();
+    notifyListeners();
+    return parsed.snapshots.length;
+  }
+
+  Future<List<String>> exportSnapshotWithPattern({
+    required Snapshot snapshot,
+    required String destinationDirPath,
+    required String pattern,
+  }) async {
+    final repo = selectedRepository;
+    if (repo == null) return const [];
+    return exportService.exportWithPattern(
+      repository: repo,
+      snapshot: snapshot,
+      destinationDirPath: destinationDirPath,
+      pattern: pattern,
+    );
+  }
+
   Future<LuaViewerResult?> matchAndRunLuaViewer(Snapshot snapshot) async {
     final game = selectedGame;
     final repo = selectedRepository;
@@ -578,35 +659,11 @@ class AppState extends ChangeNotifier {
 
     final objectStore =
         repo != null ? layout.objectStoreFor(repo.gameReference) : null;
-    final viewerKey = LuaViewerService.computeViewerKey(
-      game,
-      snapshot: snapshot,
-    );
-    final input = await LuaViewerService.buildViewerInput(
+    return previewerPluginRegistry.matchAndRun(
       game: game,
       snapshot: snapshot,
-      viewerKey: viewerKey,
       objectStore: objectStore,
     );
-
-    // 1. Check for matching .lua viewer script first.
-    final match = await luaViewerService.matchScriptForGame(
-      game,
-      snapshot: snapshot,
-    );
-    if (match != null) {
-      return luaViewerService.runViewerScript(
-        script: match.script,
-        game: game,
-        snapshot: snapshot,
-        matchedKey: match.matchedKey,
-        input: input,
-        objectStore: objectStore,
-      );
-    }
-
-    // 2. Fall back to registered Dart viewers (including image/screenshot preview).
-    return dartViewerRegistry.runMatching(input);
   }
 
   Future<BranchSwitchPlan?> previewBranchSwitch(String targetBranch) async {
@@ -632,22 +689,147 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  bool get isSelectedGamePaused {
+    final repo = selectedRepository;
+    if (repo == null) return false;
+    return fileTracker.isRepositoryPaused(repo.id);
+  }
+
+  void togglePauseSelectedGame() {
+    final repo = selectedRepository;
+    if (repo == null) return;
+    fileTracker.setRepositoryPaused(
+      repo.id,
+      !fileTracker.isRepositoryPaused(repo.id),
+    );
+    notifyListeners();
+  }
+
+  Future<Branch?> renameBranch(String oldName, String newName) async {
+    final repo = selectedRepository;
+    if (repo == null) return null;
+    final renamed = await versionEngine.renameBranch(
+      repositoryId: repo.id,
+      oldName: oldName,
+      newName: newName,
+    );
+    await _loadSelectedRepositoryDetails();
+    notifyListeners();
+    return renamed;
+  }
+
   Future<Snapshot?> restoreSnapshot(
     String snapshotId, {
     bool confirmOverwrite = false,
+    bool createBranchIfNotHead = false,
+    String? newBranchName,
   }) async {
     final repo = selectedRepository;
     if (repo == null) return null;
+    // Save current HEAD so "Undo last restore" can jump right back.
+    final activeBranch = branches
+        .where((b) => b.name == repo.currentBranch)
+        .firstOrNull;
+    if (activeBranch != null && activeBranch.headSnapshotId != snapshotId) {
+      lastRestoreSnapshotId = activeBranch.headSnapshotId;
+    }
     final snap = await versionEngine.restoreSnapshot(
       repositoryId: repo.id,
       snapshotId: snapshotId,
       author: authorName,
       confirmOverwrite: confirmOverwrite,
+      createBranchIfNotHead: createBranchIfNotHead,
+      newBranchName: newBranchName,
     );
     await reloadGames();
     await _loadSelectedRepositoryDetails();
     notifyListeners();
     return snap;
+  }
+
+  Future<Snapshot?> undoLastRestore() async {
+    final targetId = lastRestoreSnapshotId;
+    if (targetId == null) return null;
+    lastRestoreSnapshotId = null;
+    return restoreSnapshot(targetId, confirmOverwrite: true);
+  }
+
+  Future<Snapshot?> toggleSnapshotPinned(Snapshot snapshot) async {
+    final repo = selectedRepository;
+    if (repo == null) return null;
+    final updated = await versionEngine.setSnapshotPinned(
+      repositoryId: repo.id,
+      snapshotId: snapshot.id,
+      isPinned: !snapshot.isPinned,
+    );
+    await _loadSelectedRepositoryDetails();
+    notifyListeners();
+    return updated;
+  }
+
+  Future<Snapshot?> updateSnapshotTags(
+    String snapshotId,
+    List<String> tags,
+  ) async {
+    final repo = selectedRepository;
+    if (repo == null) return null;
+    final updated = await versionEngine.setSnapshotTags(
+      repositoryId: repo.id,
+      snapshotId: snapshotId,
+      tags: tags,
+    );
+    await _loadSelectedRepositoryDetails();
+    notifyListeners();
+    return updated;
+  }
+
+  void updateRetentionPolicy(RetentionPolicy policy) {
+    retentionPolicy = policy;
+    notifyListeners();
+  }
+
+  Future<({int prunedSnapshots, int deletedObjects})?> runRetentionPolicyNow() async {
+    final repo = selectedRepository;
+    if (repo == null) return null;
+    final res = await versionEngine.applyRetentionPolicy(
+      repositoryId: repo.id,
+      policy: retentionPolicy,
+    );
+    await _loadSelectedRepositoryDetails();
+    notifyListeners();
+    return res;
+  }
+
+  Future<int> cleanUnusedBlobs() async {
+    final repo = selectedRepository;
+    if (repo == null) return 0;
+    final removed = await versionEngine.collectGarbage(repo.id);
+    await _loadSelectedRepositoryDetails();
+    notifyListeners();
+    return removed;
+  }
+
+  Future<String> diffFileContent({
+    required SnapshotFileEntry? before,
+    required SnapshotFileEntry? after,
+  }) async {
+    final repo = selectedRepository;
+    if (repo == null) return 'No repository selected.';
+    return versionEngine.diffFileContent(
+      repositoryId: repo.id,
+      before: before,
+      after: after,
+    );
+  }
+
+  Future<({List<String> included, List<String> excluded})> dryRunTrackingRules({
+    required String directoryPath,
+    required List<String> excludePatterns,
+  }) {
+    return versionEngine.dryRunTrackingRules(
+      directoryPath: directoryPath,
+      excludePatterns: excludePatterns,
+    );
   }
 
   SnapshotDiff diffSnapshots(Snapshot base, Snapshot target) {

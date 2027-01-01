@@ -44,6 +44,21 @@ class FileTrackerService {
   /// Minimum interval rule (defaults to 10 seconds per requirement #7).
   TriggerRule minIntervalRule;
 
+  /// Repositories for which automatic snapshotting is individually paused.
+  final Set<String> pausedRepositoryIds = {};
+
+  bool isRepositoryPaused(String repositoryId) =>
+      pausedRepositoryIds.contains(repositoryId);
+
+  void setRepositoryPaused(String repositoryId, bool paused) {
+    if (paused) {
+      pausedRepositoryIds.add(repositoryId);
+      _autoSnapshotTimers.remove(repositoryId)?.cancel();
+    } else {
+      pausedRepositoryIds.remove(repositoryId);
+    }
+  }
+
   final Map<String, StreamSubscription<WatchEvent>> _dirSubscriptions = {};
   final Map<String, Set<String>> _watchedDirToRepoIds = {};
   final Map<String, Timer> _checkTimers = {};
@@ -162,7 +177,9 @@ class FileTrackerService {
     }
 
     final hasChanges = await refreshRepository(repositoryId);
-    if (hasChanges && autoSnapshotEnabled) {
+    if (hasChanges &&
+        autoSnapshotEnabled &&
+        !pausedRepositoryIds.contains(repositoryId)) {
       _scheduleAutoSnapshot(repositoryId);
     }
   }
@@ -217,6 +234,9 @@ class FileTrackerService {
 
   Future<void> _executeAutoSnapshot(String repositoryId) async {
     if (_snapshotInFlight.contains(repositoryId)) return;
+    if (!autoSnapshotEnabled || pausedRepositoryIds.contains(repositoryId)) {
+      return;
+    }
 
     final now = DateTime.now().toUtc();
     final last = _lastAutoSnapshotAt[repositoryId];

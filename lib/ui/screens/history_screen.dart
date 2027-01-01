@@ -121,6 +121,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
         .firstOrNull;
     if (existing == null) return;
 
+    final nameCtrl = TextEditingController(text: branchName);
     final targetDirCtrl = TextEditingController(text: existing.targetDir ?? '');
     final descCtrl = TextEditingController(text: existing.description ?? '');
 
@@ -133,6 +134,13 @@ class _HistoryScreenState extends State<HistoryScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              TextField(
+                controller: nameCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Branch Name',
+                ),
+              ),
+              const SizedBox(height: 12),
               Row(
                 children: [
                   Expanded(
@@ -178,8 +186,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
     );
 
     if (saved == true) {
+      var activeName = branchName;
+      final requestedName = nameCtrl.text.trim();
+      if (requestedName.isNotEmpty && requestedName != branchName) {
+        await widget.appState.renameBranch(branchName, requestedName);
+        activeName = requestedName;
+      }
       await widget.appState.updateBranchMetadata(
-        branchName: branchName,
+        branchName: activeName,
         targetDir: targetDirCtrl.text.trim(),
         clearTargetDir: targetDirCtrl.text.trim().isEmpty,
         description: descCtrl.text.trim(),
@@ -187,9 +201,45 @@ class _HistoryScreenState extends State<HistoryScreen> {
       );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Updated branch "$branchName".')),
+          SnackBar(content: Text('Updated branch "$activeName".')),
         );
       }
+    }
+  }
+
+  Future<void> _shareBundle(String scope) async {
+    final repo = widget.appState.selectedRepository;
+    final game = widget.appState.selectedGame;
+    if (repo == null || game == null) return;
+    final destDir = await FilePicker.getDirectoryPath(
+      dialogTitle: 'Select Folder to Save Share Bundle',
+    );
+    if (destDir == null) return;
+    final safeName = game.name.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+    final dest = '$destDir/${safeName}_$scope.bundle.json';
+    await widget.appState.exportShareBundle(
+      scope: scope,
+      destinationFilePath: dest,
+      branchName: scope == 'branch' ? repo.currentBranch : null,
+    );
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Exported $scope share bundle to $dest')),
+      );
+    }
+  }
+
+  Future<void> _importBundle() async {
+    final files = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['json'],
+    );
+    if (files.isEmpty || files.first.path == null) return;
+    final count = await widget.appState.importShareBundle(files.first.path!);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Imported $count snapshot(s) from bundle.')),
+      );
     }
   }
 
@@ -351,6 +401,35 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 ),
               ),
               const Spacer(),
+              PopupMenuButton<String>(
+                tooltip: 'Share / Import Bundles',
+                icon: const Icon(Icons.share_outlined, size: 18),
+                onSelected: (value) {
+                  switch (value) {
+                    case 'share_branch':
+                      _shareBundle('branch');
+                    case 'share_game':
+                      _shareBundle('game');
+                    case 'import_bundle':
+                      _importBundle();
+                  }
+                },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(
+                    value: 'share_branch',
+                    child: Text('Share Current Branch Bundle'),
+                  ),
+                  PopupMenuItem(
+                    value: 'share_game',
+                    child: Text('Share Whole Game Bundle'),
+                  ),
+                  PopupMenuDivider(),
+                  PopupMenuItem(
+                    value: 'import_bundle',
+                    child: Text('Import Share Bundle...'),
+                  ),
+                ],
+              ),
               OutlinedButton.icon(
                 icon: const Icon(Icons.file_download_outlined, size: 16),
                 label: const Text('Export JSON'),

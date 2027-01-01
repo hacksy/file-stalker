@@ -1,3 +1,5 @@
+import 'package:flutter/widgets.dart';
+
 /// Metadata describing a discovered `.lua` snapshot viewer script.
 class LuaViewerScript {
   final String path;
@@ -90,6 +92,15 @@ class LuaViewerResult {
   final List<String> icons;
   final Map<String, String> details;
   final List<LuaViewerLink> links;
+
+  /// Optional declarative Flutter-style widget tree returned by Lua/JSON
+  /// scripts (e.g. `{ "type": "Card", "child": { ... } }`).
+  final Map<String, dynamic>? widgetTree;
+
+  /// Optional native Flutter [Widget] returned directly by compiled Dart
+  /// previewers.
+  final Widget? customWidget;
+
   final String engineUsed; // 'lua', 'builtin-lua-table', or 'dart'
 
   const LuaViewerResult({
@@ -103,6 +114,8 @@ class LuaViewerResult {
     this.icons = const [],
     this.details = const {},
     this.links = const [],
+    this.widgetTree,
+    this.customWidget,
     required this.engineUsed,
   });
 }

@@ -183,28 +183,95 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.verified_user_outlined, size: 18),
-                  label: const Text('Verify Selected Repository Integrity'),
-                  onPressed: _verifyIntegrity,
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.verified_user_outlined, size: 18),
+                      label: const Text('Verify Integrity'),
+                      onPressed: _verifyIntegrity,
+                    ),
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.cleaning_services_outlined, size: 18),
+                      label: const Text('Clean Unused Blobs'),
+                      onPressed: () async {
+                        final removed = await widget.appState.cleanUnusedBlobs();
+                        if (!mounted) return;
+                        setState(() {
+                          _integrityStatus =
+                              'Cleaned $removed unreferenced blob(s).';
+                        });
+                      },
+                    ),
+                  ],
                 ),
+                if (widget.appState.selectedStorageStats != null) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    'Storage: ${_fmtBytes(widget.appState.selectedStorageStats!.deduplicatedBytes)} deduplicated '
+                    'vs ${_fmtBytes(widget.appState.selectedStorageStats!.totalLogicalBytes)} logical '
+                    '(${widget.appState.selectedStorageStats!.savingsPercent.toStringAsFixed(1)}% saved) • '
+                    '${widget.appState.selectedStorageStats!.pinnedSnapshots} pinned • '
+                    '${widget.appState.selectedStorageStats!.unreferencedObjectCount} unused blob(s)',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppTheme.textSecondary,
+                    ),
+                  ),
+                ],
                 if (_integrityStatus != null) ...[
                   const SizedBox(height: 10),
                   Text(
                     _integrityStatus!,
                     style: TextStyle(
                       fontSize: 12,
-                      color: _integrityStatus!.startsWith('OK')
-                          ? AppTheme.statusClean
-                          : AppTheme.statusError,
+                      color: _integrityStatus!.startsWith('ERROR')
+                          ? AppTheme.statusError
+                          : AppTheme.statusClean,
                     ),
                   ),
                 ],
+                const Divider(height: 24),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Auto-prune old automatic snapshots (Optional)'),
+                  subtitle: Text(
+                    'Off by default. Keeps last ${widget.appState.retentionPolicy.keepLastAutoSnapshots} auto-snapshots, '
+                    'then 1/day after ${widget.appState.retentionPolicy.thinAfterDays} days. Always keeps manual & pinned snapshots.',
+                  ),
+                  value: widget.appState.retentionPolicy.enabled,
+                  onChanged: (v) {
+                    widget.appState.updateRetentionPolicy(
+                      widget.appState.retentionPolicy.copyWith(enabled: v),
+                    );
+                    setState(() {});
+                  },
+                ),
+                if (widget.appState.retentionPolicy.enabled)
+                  OutlinedButton.icon(
+                    icon: const Icon(Icons.auto_delete_outlined, size: 16),
+                    label: const Text('Run Retention Policy Now'),
+                    onPressed: () async {
+                      final res = await widget.appState.runRetentionPolicyNow();
+                      if (!mounted || res == null) return;
+                      setState(() {
+                        _integrityStatus =
+                            'Retention pruned ${res.prunedSnapshots} auto-snapshot(s) and ${res.deletedObjects} unused blob(s).';
+                      });
+                    },
+                  ),
               ],
             ),
           ),
         ),
       ],
     );
+  }
+
+  String _fmtBytes(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
   }
 }
