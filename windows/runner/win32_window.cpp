@@ -198,11 +198,17 @@ Win32Window::MessageHandler(HWND hwnd,
       return 0;
     }
     case WM_SIZE: {
+      // Avoid resizing the Flutter child surface to 0x0 when minimized to the
+      // taskbar, which triggers ANGLE/DirectX surface errors.
+      if (wparam == SIZE_MINIMIZED) {
+        return 0;
+      }
       RECT rect = GetClientArea();
-      if (child_content_ != nullptr) {
+      LONG width = rect.right - rect.left;
+      LONG height = rect.bottom - rect.top;
+      if (child_content_ != nullptr && width > 0 && height > 0) {
         // Size and position the child window.
-        MoveWindow(child_content_, rect.left, rect.top, rect.right - rect.left,
-                   rect.bottom - rect.top, TRUE);
+        MoveWindow(child_content_, rect.left, rect.top, width, height, TRUE);
       }
       return 0;
     }

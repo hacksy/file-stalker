@@ -150,6 +150,9 @@ class AppState extends ChangeNotifier {
     await gameProfileDb.load();
     registryWatcher = WindowsRegistryWatcher(
       onlyWhenActiveGame: trackRegistryOnlyWhenActiveGame,
+      onKeyChanged: (repositoryId, keyPath, file) async {
+        await fileTracker.refreshRepository(repositoryId);
+      },
     );
     steamRunningGameService = SteamRunningGameService(
       enabled: followRunningSteamGame,
@@ -208,10 +211,14 @@ class AppState extends ChangeNotifier {
         final keyPath =
             await WindowsRegistryTracker.readKeyPathFromFile(target.path);
         if (keyPath == null) continue;
+        final filters =
+            await WindowsRegistryTracker.readFiltersFromFile(target.path);
         registryWatcher.registerKey(
           repositoryId: repo.id,
           keyPath: keyPath,
           outputDir: Directory(p.dirname(target.path)),
+          includeValues: filters.includeValues,
+          excludeValues: filters.excludeValues,
         );
       }
     }

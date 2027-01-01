@@ -9,6 +9,7 @@ import '../../domain/models/tracked_file.dart';
 import '../../domain/models/tracking_target.dart';
 import '../../services/app_state.dart';
 import '../../services/directory_picker_helper.dart';
+import '../../services/pattern_matcher.dart';
 import '../../services/windows_registry_tracker.dart';
 import '../theme/app_theme.dart';
 
@@ -47,18 +48,83 @@ class _TrackingScreenState extends State<TrackingScreen> {
 
   Future<void> _addRegistryKey() async {
     final keyCtrl = TextEditingController();
+    final includeCtrl = TextEditingController();
+    final excludeCtrl = TextEditingController(
+      text: 'Window_TopX, Window_TopY, Window_SizeX, Window_SizeY',
+    );
     String? selectedBranch;
     final branchNames = appState.branches.map((b) => b.name).toList();
+    List<String> scannedValues = [];
+    final selectedValues = <String>{};
+    bool isScanning = false;
+    String? scanMessage;
 
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
+        builder: (ctx, setDialogState) {
+          void syncIncludeFromSelection() {
+            final sorted = selectedValues.toList()..sort();
+            includeCtrl.text = sorted.join(', ');
+          }
+
+          Future<void> scanValues() async {
+            final key = keyCtrl.text.trim();
+            if (key.isEmpty) {
+              setDialogState(() {
+                scanMessage = 'Enter a registry key path first.';
+              });
+              return;
+            }
+            setDialogState(() {
+              isScanning = true;
+              scanMessage = null;
+            });
+            try {
+              final names = await WindowsRegistryTracker.listValueNames(key);
+              final excludes = excludeCtrl.text
+                  .split(',')
+                  .map((e) => e.trim())
+                  .where((e) => e.isNotEmpty)
+                  .toList();
+              setDialogState(() {
+                isScanning = false;
+                scannedValues = names;
+                selectedValues
+                  ..clear()
+                  ..addAll(
+                    names.where(
+                      (n) => excludes.isEmpty ||
+                          !PatternMatcher.isExcluded(
+                            relativePath: n,
+                            patterns: excludes,
+                          ),
+                    ),
+                  );
+                if (names.isEmpty) {
+                  scanMessage = 'No values found (key may not exist yet).';
+                } else {
+                  syncIncludeFromSelection();
+                  scanMessage =
+                      'Found ${names.length} value(s). Uncheck noisy ones to skip them.';
+                }
+              });
+            } catch (e) {
+              setDialogState(() {
+                isScanning = false;
+                scanMessage = 'Scan failed: $e';
+              });
+            }
+          }
+
+          return AlertDialog(
           title: const Text('Track Windows Registry Key (Windows Only)'),
           content: SizedBox(
-            width: 480,
-            child: Column(
+            width: 520,
+            child: SingleChildScrollView(
+              child: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 TextField(
                   controller: keyCtrl,
@@ -66,10 +132,115 @@ class _TrackingScreenState extends State<TrackingScreen> {
                     labelText: 'Registry Key Path *',
                     hintText: r'HKCU\Software\Team Cherry\Hollow Knight',
                     helperText:
-                        'Exports key recursively to deterministic JSON for snapshotting & diffing',
+                        'If missing, creates an empty state and retries every 1 minute while active',
                   ),
                 ),
-                const SizedBox(height: 12),
+                if (WindowsRegistryTracker.isSupported) ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: isScanning ? null : scanValues,
+                        icon: isScanning
+                            ? const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.search, size: 16),
+                        label: const Text('Scan Existing Values'),
+                      ),
+                      if (scannedValues.isNotEmpty) ...[
+                        const Spacer(),
+                        TextButton(
+                          onPressed: () {
+                            setDialogState(() {
+                              selectedValues
+                                ..clear()
+                                ..addAll(scannedValues);
+                              syncIncludeFromSelection();
+                            });
+                          },
+                          child: const Text('All'),
+                        ),
+                        TextButton(
+                          onPressed: () {
+                            setDialogState(() {
+                              selectedValues.clear();
+                              syncIncludeFromSelection();
+                            });
+                          },
+                          child: const Text('None'),
+                        ),
+                      ],
+                    ],
+                  ),
+                  if (scanMessage != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        scanMessage!,
+                        style: Theme.of(ctx).textTheme.bodySmall,
+                      ),
+                    ),
+                  if (scannedValues.isNotEmpty)
+                    Container(
+                      margin: const EdgeInsets.only(top: 6),
+                      constraints: const BoxConstraints(maxHeight: 160),
+                      decoration: BoxDecoration(
+                        border: Border.all(
+                          color: Theme.of(ctx).dividerColor.withValues(alpha: 0.4),
+                        ),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: scannedValues.length,
+                        itemBuilder: (_, idx) {
+                          final name = scannedValues[idx];
+                          return CheckboxListTile(
+                            dense: true,
+                            controlAffinity: ListTileControlAffinity.leading,
+                            title: Text(
+                              name,
+                              style: const TextStyle(
+                                fontFamily: 'monospace',
+                                fontSize: 12,
+                              ),
+                            ),
+                            value: selectedValues.contains(name),
+                            onChanged: (checked) {
+                              setDialogState(() {
+                                if (checked == true) {
+                                  selectedValues.add(name);
+                                } else {
+                                  selectedValues.remove(name);
+                                }
+                                syncIncludeFromSelection();
+                              });
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                ],
+                const SizedBox(height: 10),
+                TextField(
+                  controller: includeCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Include Values (optional, comma-separated globs)',
+                    hintText: 'Option_Level, Option_*, Key_*, Joy_*',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: excludeCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Exclude Noisy Values (optional, comma-separated)',
+                    hintText: 'Window_TopX, Window_TopY, Window_SizeX, Window_SizeY',
+                  ),
+                ),
+                const SizedBox(height: 10),
                 DropdownButtonFormField<String?>(
                   initialValue: selectedBranch,
                   decoration: const InputDecoration(labelText: 'Target Branch'),
@@ -89,6 +260,7 @@ class _TrackingScreenState extends State<TrackingScreen> {
                 ),
               ],
             ),
+            ),
           ),
           actions: [
             TextButton(
@@ -100,13 +272,25 @@ class _TrackingScreenState extends State<TrackingScreen> {
               child: const Text('Export & Track Key'),
             ),
           ],
-        ),
+        );
+        },
       ),
     );
 
     if (confirmed != true || keyCtrl.text.trim().isEmpty) return;
     final repo = appState.selectedRepository;
     if (repo == null) return;
+
+    final includeValues = includeCtrl.text
+        .split(',')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    final excludeValues = excludeCtrl.text
+        .split(',')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
 
     try {
       final regDir = Directory(
@@ -115,11 +299,15 @@ class _TrackingScreenState extends State<TrackingScreen> {
       final regFile = await WindowsRegistryTracker.exportKeyToFile(
         keyPath: keyCtrl.text.trim(),
         outputDir: regDir,
+        includeValues: includeValues,
+        excludeValues: excludeValues,
       );
       appState.registryWatcher.registerKey(
         repositoryId: repo.id,
         keyPath: keyCtrl.text.trim(),
         outputDir: regDir,
+        includeValues: includeValues,
+        excludeValues: excludeValues,
       );
       await appState.addTrackingTarget(
         path: regFile.path,
@@ -127,9 +315,20 @@ class _TrackingScreenState extends State<TrackingScreen> {
         isDirectory: false,
       );
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Tracking registry key: ${keyCtrl.text.trim()}')),
+        final exists = await WindowsRegistryTracker.readExistsFromFile(
+          regFile.path,
         );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                exists
+                    ? 'Tracking registry key: ${keyCtrl.text.trim()}'
+                    : 'Key not found yet — saved empty state and will check every 1 min while active.',
+              ),
+            ),
+          );
+        }
       }
     } catch (e) {
       if (mounted) {
