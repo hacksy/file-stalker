@@ -71,6 +71,7 @@ class Game {
   final String? coverImagePath;
   final GameProviderType provider;
   final String providerId;
+  final String? viewerKey;
   final String? installDir;
   final String? executablePath;
   final GamePlatform platform;
@@ -84,6 +85,7 @@ class Game {
     this.coverImagePath,
     required this.provider,
     required this.providerId,
+    this.viewerKey,
     this.installDir,
     this.executablePath,
     this.platform = GamePlatform.windows,
@@ -99,6 +101,8 @@ class Game {
     bool clearCoverImage = false,
     GameProviderType? provider,
     String? providerId,
+    String? viewerKey,
+    bool clearViewerKey = false,
     String? installDir,
     bool clearInstallDir = false,
     String? executablePath,
@@ -116,6 +120,7 @@ class Game {
           clearCoverImage ? null : (coverImagePath ?? this.coverImagePath),
       provider: provider ?? this.provider,
       providerId: providerId ?? this.providerId,
+      viewerKey: clearViewerKey ? null : (viewerKey ?? this.viewerKey),
       installDir: clearInstallDir ? null : (installDir ?? this.installDir),
       executablePath:
           clearExecutablePath ? null : (executablePath ?? this.executablePath),
@@ -133,6 +138,7 @@ class Game {
         'cover_image_path': coverImagePath,
         'provider': provider.id,
         'provider_id': providerId,
+        'viewer_key': viewerKey,
         'install_dir': installDir,
         'executable_path': executablePath,
         'platform': platform.id,
@@ -147,6 +153,7 @@ class Game {
         coverImagePath: map['cover_image_path'] as String?,
         provider: GameProviderType.fromId(map['provider'] as String),
         providerId: map['provider_id'] as String,
+        viewerKey: map['viewer_key'] as String?,
         installDir: map['install_dir'] as String?,
         executablePath: map['executable_path'] as String?,
         platform: GamePlatform.fromId(map['platform'] as String),

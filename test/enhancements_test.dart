@@ -390,6 +390,41 @@ void main() {
       final loaded = await repoDao.getBranch(repo.id, 'modded');
       expect(loaded?.targetDir, p.normalize(altDir.path));
     });
+
+    test('remaps directory target scan to active branch targetDir', () async {
+      final mainFile = File(p.join(gameDir.path, 'save.dat'));
+      await mainFile.writeAsString('main-save');
+
+      final altDir = Directory(p.join(tempRoot.path, 'alt_branch_saves'));
+      await altDir.create(recursive: true);
+      final altFile = File(p.join(altDir.path, 'alt_only.dat'));
+      await altFile.writeAsString('alt-save');
+
+      final res = await libraryService.addManualGame(
+        name: 'DivergentDirTest',
+        initialFolderPaths: [gameDir.path],
+      );
+      final repo = res.repository!;
+
+      expect(
+        (await repoDao.getTrackedFiles(repo.id)).map((f) => f.fileName).toList(),
+        ['save.dat'],
+      );
+
+      await engine.createBranch(
+        repositoryId: repo.id,
+        branchName: 'alt',
+        targetDir: altDir.path,
+      );
+      await engine.switchBranch(
+        repositoryId: repo.id,
+        targetBranchName: 'alt',
+        confirmOverwrite: true,
+      );
+
+      final altTracked = await repoDao.getTrackedFiles(repo.id);
+      expect(altTracked.map((f) => f.fileName).toList(), ['alt_only.dat']);
+    });
   });
 
   group('Item 11: Export & Import', () {
@@ -435,6 +470,43 @@ void main() {
       );
       final imported = await exportService.importGamePatternsJson(patternsPath);
       expect(imported.length, GamePatternDefinition.builtInPatterns.length);
+    });
+
+    test('preserves nested subdirectory structure when exporting duplicate filenames', () async {
+      final slotA = Directory(p.join(gameDir.path, 'slotA'));
+      final slotB = Directory(p.join(gameDir.path, 'slotB'));
+      await slotA.create(recursive: true);
+      await slotB.create(recursive: true);
+
+      await File(p.join(slotA.path, 'data.sav')).writeAsString('from-A');
+      await File(p.join(slotB.path, 'data.sav')).writeAsString('from-B');
+
+      final res = await libraryService.addManualGame(
+        name: 'NestedExportGame',
+        initialFolderPaths: [gameDir.path],
+      );
+      final repo = res.repository!;
+      final snap = await engine.createSnapshot(
+        repositoryId: repo.id,
+        author: 'Tester',
+        message: 'Two slots with same filename',
+      );
+
+      final outDir = p.join(tempRoot.path, 'nested_export');
+      final count = await exportService.exportSnapshotFiles(
+        repository: repo,
+        snapshot: snap,
+        destinationDirPath: outDir,
+      );
+      expect(count, 2);
+      expect(
+        await File(p.join(outDir, 'slotA', 'data.sav')).readAsString(),
+        'from-A',
+      );
+      expect(
+        await File(p.join(outDir, 'slotB', 'data.sav')).readAsString(),
+        'from-B',
+      );
     });
   });
 }

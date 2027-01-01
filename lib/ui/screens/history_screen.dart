@@ -115,6 +115,84 @@ class _HistoryScreenState extends State<HistoryScreen> {
     }
   }
 
+  Future<void> _editBranchDialog(String branchName) async {
+    final existing = widget.appState.branches
+        .where((b) => b.name == branchName)
+        .firstOrNull;
+    if (existing == null) return;
+
+    final targetDirCtrl = TextEditingController(text: existing.targetDir ?? '');
+    final descCtrl = TextEditingController(text: existing.description ?? '');
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Edit Branch "$branchName"'),
+        content: SizedBox(
+          width: 460,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: targetDirCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Mapped Directory (Optional)',
+                        hintText: 'Leave empty to use default tracking path',
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton(
+                    onPressed: () async {
+                      final dir = await FilePicker.getDirectoryPath();
+                      if (dir != null) targetDirCtrl.text = dir;
+                    },
+                    child: const Text('Browse'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: descCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Description (Optional)',
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Save Branch'),
+          ),
+        ],
+      ),
+    );
+
+    if (saved == true) {
+      await widget.appState.updateBranchMetadata(
+        branchName: branchName,
+        targetDir: targetDirCtrl.text.trim(),
+        clearTargetDir: targetDirCtrl.text.trim().isEmpty,
+        description: descCtrl.text.trim(),
+        clearDescription: descCtrl.text.trim().isEmpty,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Updated branch "$branchName".')),
+        );
+      }
+    }
+  }
+
   Future<void> _exportHistory() async {
     final game = widget.appState.selectedGame;
     final defaultName =
@@ -255,7 +333,13 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   }
                 },
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 4),
+              IconButton(
+                icon: const Icon(Icons.edit_outlined, size: 18),
+                tooltip: 'Edit Active Branch Mapping',
+                onPressed: () => _editBranchDialog(repo.currentBranch),
+              ),
+              const SizedBox(width: 4),
               SizedBox(
                 width: 200,
                 child: TextField(

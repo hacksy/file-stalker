@@ -351,6 +351,41 @@ class _PatternsScreenState extends State<PatternsScreen> {
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
+                            if (match?.exists == true)
+                              IconButton(
+                                icon: const Icon(
+                                  Icons.add_circle_outline,
+                                  size: 18,
+                                  color: AppTheme.statusClean,
+                                ),
+                                tooltip: 'Add Game from Detected Pattern',
+                                onPressed: () async {
+                                  await widget.appState.addManualGame(
+                                    name: pattern.gameName,
+                                    provider: pattern.provider,
+                                    installDir: pattern.isDirectory
+                                        ? match!.resolvedPath
+                                        : null,
+                                    initialFolderPaths: pattern.isDirectory
+                                        ? [match!.resolvedPath]
+                                        : const [],
+                                    initialFilePaths: pattern.isDirectory
+                                        ? const []
+                                        : [match!.resolvedPath],
+                                    initialExcludePatterns:
+                                        pattern.excludePatterns,
+                                  );
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          'Added "${pattern.gameName}" from detected pattern.',
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                },
+                              ),
                             IconButton(
                               icon: const Icon(Icons.edit_outlined, size: 18),
                               tooltip: 'Edit Pattern',

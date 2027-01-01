@@ -9,6 +9,7 @@ import '../domain/models/annotation.dart';
 import '../domain/models/branch.dart';
 import '../domain/models/game.dart';
 import '../domain/models/game_pattern.dart';
+import '../domain/models/lua_viewer.dart';
 import '../domain/models/repository.dart';
 import '../domain/models/snapshot.dart';
 import '../domain/models/tracked_file.dart';
@@ -22,6 +23,7 @@ import 'background_tray_service.dart';
 import 'export_service.dart';
 import 'file_tracker_service.dart';
 import 'game_library_service.dart';
+import 'lua_viewer_service.dart';
 import 'pattern_matcher.dart';
 import 'steam_discovery_service.dart';
 import 'version_engine.dart';
@@ -38,6 +40,7 @@ class AppState extends ChangeNotifier {
   late final GameLibraryService libraryService;
   late final FileTrackerService fileTracker;
   late final ExportService exportService;
+  late final LuaViewerService luaViewerService;
 
   StreamSubscription<TrackerEvent>? _trackerSub;
 
@@ -106,6 +109,7 @@ class AppState extends ChangeNotifier {
       minIntervalRule: minIntervalRule,
     );
     exportService = ExportService(layout);
+    luaViewerService = LuaViewerService(layout.viewersDir);
 
     await repoDao.seedBuiltInGamePatterns();
     await _loadGlobalConfig();
@@ -550,6 +554,34 @@ class AppState extends ChangeNotifier {
     gamePatterns = await repoDao.getAllGamePatterns();
     notifyListeners();
     return imported.length;
+  }
+
+  // --- On-Demand Lua Snapshot Viewer ---
+
+  String? computeSelectedGameViewerKey({Snapshot? snapshot}) {
+    final game = selectedGame;
+    if (game == null) return null;
+    return LuaViewerService.computeViewerKey(game, snapshot: snapshot);
+  }
+
+  Future<LuaViewerScript> importLuaViewerScript(String sourceFilePath) {
+    return luaViewerService.importScript(sourceFilePath);
+  }
+
+  Future<LuaViewerResult?> matchAndRunLuaViewer(Snapshot snapshot) async {
+    final game = selectedGame;
+    if (game == null) return null;
+    final match = await luaViewerService.matchScriptForGame(
+      game,
+      snapshot: snapshot,
+    );
+    if (match == null) return null;
+    return luaViewerService.runViewerScript(
+      script: match.script,
+      game: game,
+      snapshot: snapshot,
+      matchedKey: match.matchedKey,
+    );
   }
 
   Future<BranchSwitchPlan?> previewBranchSwitch(String targetBranch) async {

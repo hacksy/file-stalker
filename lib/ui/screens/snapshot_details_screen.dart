@@ -1,9 +1,12 @@
+import 'dart:io';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../../domain/exceptions/vault_exceptions.dart';
 import '../../domain/models/annotation.dart';
+import '../../domain/models/lua_viewer.dart';
 import '../../domain/models/snapshot.dart';
 import '../../services/app_state.dart';
 import '../theme/app_theme.dart';
@@ -337,6 +340,14 @@ class SnapshotDetailsPanel extends StatelessWidget {
             if (snapshot.annotation!.provenance != null)
               _MetaRow('Provenance', snapshot.annotation!.provenance!),
           ],
+          if (!snapshot.isOrigin) ...[
+            const Divider(height: 20),
+            _LuaSnapshotPreviewSection(
+              key: ValueKey('lua_${snapshot.id}'),
+              appState: appState,
+              snapshot: snapshot,
+            ),
+          ],
           if (diff != null && !snapshot.isOrigin) ...[
             const Divider(height: 20),
             Text(
@@ -508,6 +519,246 @@ class _DiffCountChip extends StatelessWidget {
         '$label: $count',
         style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: color),
       ),
+    );
+  }
+}
+
+class _LuaSnapshotPreviewSection extends StatefulWidget {
+  final AppState appState;
+  final Snapshot snapshot;
+
+  const _LuaSnapshotPreviewSection({
+    super.key,
+    required this.appState,
+    required this.snapshot,
+  });
+
+  @override
+  State<_LuaSnapshotPreviewSection> createState() =>
+      _LuaSnapshotPreviewSectionState();
+}
+
+class _LuaSnapshotPreviewSectionState
+    extends State<_LuaSnapshotPreviewSection> {
+  bool _running = false;
+  LuaViewerResult? _result;
+  String? _statusMessage;
+
+  Future<void> _matchAndPreview() async {
+    setState(() {
+      _running = true;
+      _statusMessage = null;
+    });
+    try {
+      final res = await widget.appState.matchAndRunLuaViewer(widget.snapshot);
+      if (!mounted) return;
+      if (res == null) {
+        final viewerKey = widget.appState.computeSelectedGameViewerKey(
+          snapshot: widget.snapshot,
+        );
+        setState(() {
+          _result = null;
+          _statusMessage =
+              'No matching .lua viewer script found for key "$viewerKey".';
+        });
+      } else {
+        setState(() {
+          _result = res;
+          _statusMessage =
+              'Matched ${res.scriptFileName} (${res.engineUsed}) via ${res.matchedKey}';
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _statusMessage = 'Viewer script error: $e';
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _running = false);
+    }
+  }
+
+  Future<void> _importScript() async {
+    final files = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['lua'],
+    );
+    if (files.isEmpty || files.first.path == null) return;
+    final imported =
+        await widget.appState.importLuaViewerScript(files.first.path!);
+    if (!mounted) return;
+    setState(() {
+      _statusMessage = 'Imported "${imported.fileName}". Click Match to run.';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final viewerKey = widget.appState.computeSelectedGameViewerKey(
+      snapshot: widget.snapshot,
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Text(
+              'Lua Viewer Preview',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+            const Spacer(),
+            TextButton.icon(
+              icon: const Icon(Icons.upload_file, size: 14),
+              label: const Text('Add .lua'),
+              onPressed: _importScript,
+            ),
+            const SizedBox(width: 4),
+            FilledButton.tonalIcon(
+              icon: _running
+                  ? const SizedBox(
+                      width: 12,
+                      height: 12,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.play_arrow, size: 16),
+              label: const Text('Match'),
+              onPressed: _running ? null : _matchAndPreview,
+            ),
+          ],
+        ),
+        if (viewerKey != null) ...[
+          const SizedBox(height: 4),
+          SelectableText(
+            'viewerKey: $viewerKey',
+            style: const TextStyle(
+              fontFamily: 'monospace',
+              fontSize: 10,
+              color: AppTheme.textMuted,
+            ),
+          ),
+        ],
+        if (_statusMessage != null) ...[
+          const SizedBox(height: 6),
+          Text(
+            _statusMessage!,
+            style: TextStyle(
+              fontSize: 11,
+              color: _result != null
+                  ? AppTheme.statusClean
+                  : AppTheme.textSecondary,
+            ),
+          ),
+        ],
+        if (_result != null) ...[
+          const SizedBox(height: 8),
+          Card(
+            color: AppTheme.bgElevated,
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (_result!.thumbnailPath != null &&
+                          File(_result!.thumbnailPath!).existsSync()) ...[
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(6),
+                          child: Image.file(
+                            File(_result!.thumbnailPath!),
+                            width: 64,
+                            height: 64,
+                            fit: BoxFit.cover,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                      ],
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (_result!.title != null)
+                              Text(
+                                _result!.title!,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            if (_result!.subtitle != null)
+                              Text(
+                                _result!.subtitle!,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  color: AppTheme.accentSecondary,
+                                ),
+                              ),
+                            if (_result!.summary != null) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                _result!.summary!,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  color: AppTheme.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (_result!.icons.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: _result!.icons
+                          .map((icon) => Chip(
+                                label: Text(
+                                  icon,
+                                  style: const TextStyle(fontSize: 10),
+                                ),
+                                visualDensity: VisualDensity.compact,
+                                padding: EdgeInsets.zero,
+                              ))
+                          .toList(),
+                    ),
+                  ],
+                  if (_result!.details.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    for (final entry in _result!.details.entries)
+                      _MetaRow(entry.key, entry.value),
+                  ],
+                  if (_result!.links.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: _result!.links
+                          .map((link) => Tooltip(
+                                message: link.url,
+                                child: Chip(
+                                  avatar: const Icon(Icons.link, size: 14),
+                                  label: Text(
+                                    '${link.label}: ${link.url}',
+                                    style: const TextStyle(fontSize: 10),
+                                  ),
+                                  visualDensity: VisualDensity.compact,
+                                ),
+                              ))
+                          .toList(),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
+      ],
     );
   }
 }

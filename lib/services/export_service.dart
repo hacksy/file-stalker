@@ -60,23 +60,60 @@ class ExportService {
   /// Restores/copies every file in [snapshot] from the content-addressed
   /// object store into [destinationDirPath] without modifying tracked files.
   ///
+  /// Preserves relative subdirectory structure when [baseDirPath] (or a common
+  /// root across snapshot entries) is known so identically named files in
+  /// different subfolders never collide.
+  ///
   /// Returns the number of exported files.
   Future<int> exportSnapshotFiles({
     required GameRepository repository,
     required Snapshot snapshot,
     required String destinationDirPath,
+    String? baseDirPath,
   }) async {
     final destDir = Directory(destinationDirPath);
     await destDir.create(recursive: true);
     final objectStore = _layout.objectStoreFor(repository.gameReference);
 
+    final commonRoot = baseDirPath ?? _commonParentDir(snapshot.fileTree);
+
     var count = 0;
     for (final entry in snapshot.fileTree) {
-      final outPath = p.join(destDir.path, entry.fileName);
+      final relPath = _relativeExportPath(entry, commonRoot);
+      final outPath = p.join(destDir.path, relPath);
       await objectStore.restoreObjectToPath(entry.sha256Hash, outPath);
       count++;
     }
     return count;
+  }
+
+  String? _commonParentDir(List<SnapshotFileEntry> entries) {
+    if (entries.isEmpty) return null;
+    var commonParts = p.split(p.dirname(p.normalize(entries.first.originalPath)));
+    for (var i = 1; i < entries.length; i++) {
+      final parts = p.split(p.dirname(p.normalize(entries[i].originalPath)));
+      var j = 0;
+      while (j < commonParts.length && j < parts.length && commonParts[j] == parts[j]) {
+        j++;
+      }
+      commonParts = commonParts.sublist(0, j);
+      if (commonParts.isEmpty) return null;
+    }
+    if (commonParts.isEmpty) return null;
+    return p.joinAll(commonParts);
+  }
+
+  String _relativeExportPath(SnapshotFileEntry entry, String? commonRoot) {
+    if (commonRoot != null && commonRoot.isNotEmpty) {
+      final normPath = p.normalize(entry.originalPath);
+      if (p.isWithin(commonRoot, normPath)) {
+        return p.relative(normPath, from: commonRoot);
+      }
+      if (p.equals(p.dirname(normPath), commonRoot)) {
+        return entry.fileName;
+      }
+    }
+    return entry.fileName;
   }
 
   /// Exports game pattern definitions to a portable JSON file.

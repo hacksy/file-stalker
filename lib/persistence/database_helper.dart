@@ -40,7 +40,7 @@ class DatabaseHelper {
     _database = await factory.openDatabase(
       dbPath,
       options: OpenDatabaseOptions(
-        version: 2,
+        version: 3,
         onConfigure: (db) async {
           await db.execute('PRAGMA foreign_keys = ON');
         },
@@ -59,6 +59,7 @@ class DatabaseHelper {
         cover_image_path TEXT,
         provider TEXT NOT NULL,
         provider_id TEXT NOT NULL,
+        viewer_key TEXT,
         install_dir TEXT,
         executable_path TEXT,
         platform TEXT NOT NULL,
@@ -206,6 +207,9 @@ class DatabaseHelper {
       await _tryAddColumn(db, 'branches', 'target_dir', 'TEXT');
       await _tryAddColumn(db, 'branches', 'description', 'TEXT');
       await _createV2Tables(db);
+    }
+    if (oldVersion < 3) {
+      await _tryAddColumn(db, 'games', 'viewer_key', 'TEXT');
     }
   }
 

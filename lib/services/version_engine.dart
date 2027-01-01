@@ -428,7 +428,12 @@ class VersionEngine {
     final allTracked = List<TrackedFile>.from(currentTracked);
 
     for (final target in targets) {
-      final rootPath = target.path;
+      // When the active branch maps to a divergent directory (e.g., modded
+      // install, alternate save slot, or ROM set), use that root for
+      // directory targets.
+      final rootPath = (target.isDirectory && activeBranch?.targetDir != null)
+          ? activeBranch!.targetDir!
+          : target.path;
       if (target.isDirectory) {
         final dir = Directory(rootPath);
         if (!await dir.exists()) continue;
@@ -864,6 +869,12 @@ class VersionEngine {
 
     final updatedRepo = repo.copyWith(currentBranch: targetBranchName);
     await _repoDao.updateRepository(updatedRepo);
+
+    // If the target branch maps to a divergent directory, re-index tracking
+    // targets against that branch's root directory cleanly.
+    if (targetBranch.targetDir != null) {
+      await rescanTrackingTargets(repo.id, pruneRemovedFromTargets: true);
+    }
 
     final game = await _gameDao.getGameById(repo.gameId);
     if (game != null) {
