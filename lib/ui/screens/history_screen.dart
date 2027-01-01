@@ -573,6 +573,61 @@ class _HistoryScreenState extends State<HistoryScreen> {
             ],
           ),
         ),
+        if (branches.isNotEmpty)
+          Container(
+            height: 44,
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+            decoration: const BoxDecoration(
+              color: AppTheme.bgElevated,
+              border: Border(
+                bottom: BorderSide(color: AppTheme.borderSubtle),
+              ),
+            ),
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: branches.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 8),
+              itemBuilder: (context, index) {
+                final b = branches[index];
+                final isActive = b.name == repo.currentBranch;
+                final count = allSnapshots
+                    .where((s) => !s.isOrigin && s.branch == b.name)
+                    .length;
+                final laneColor = CommitGraphWidget.laneColors[
+                    index % CommitGraphWidget.laneColors.length];
+                return ActionChip(
+                  avatar: Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: laneColor,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  label: Text(
+                    '${b.name} ($count)${isActive ? " • ACTIVE" : ""}',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
+                    ),
+                  ),
+                  backgroundColor: isActive
+                      ? laneColor.withValues(alpha: 0.18)
+                      : AppTheme.bgSurface,
+                  side: BorderSide(
+                    color: isActive ? laneColor : AppTheme.borderSubtle,
+                  ),
+                  visualDensity: VisualDensity.compact,
+                  tooltip:
+                      'HEAD: ${b.headSnapshotId.substring(0, 8)}${b.targetDir != null ? "\nDir: ${b.targetDir}" : ""}',
+                  onPressed: () {
+                    if (!isActive) _switchBranch(b.name);
+                  },
+                );
+              },
+            ),
+          ),
         if (activeBranchObj?.targetDir != null)
           Container(
             width: double.infinity,

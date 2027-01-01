@@ -86,14 +86,24 @@ class RepositoryDao {
     );
   }
 
-  Future<List<TrackedFile>> getTrackedFiles(String repositoryId) async {
+  Future<List<TrackedFile>> getTrackedFiles(
+    String repositoryId, {
+    String? branchName,
+  }) async {
     final db = await _dbHelper.database;
-    final rows = await db.query(
-      'tracked_files',
-      where: 'repository_id = ?',
-      whereArgs: [repositoryId],
-      orderBy: 'file_name COLLATE NOCASE ASC',
-    );
+    final rows = branchName == null
+        ? await db.query(
+            'tracked_files',
+            where: 'repository_id = ?',
+            whereArgs: [repositoryId],
+            orderBy: 'file_name COLLATE NOCASE ASC',
+          )
+        : await db.query(
+            'tracked_files',
+            where: 'repository_id = ? AND (branch_name = ? OR branch_name IS NULL)',
+            whereArgs: [repositoryId, branchName],
+            orderBy: 'file_name COLLATE NOCASE ASC',
+          );
     return rows.map(TrackedFile.fromMap).toList();
   }
 
@@ -139,19 +149,46 @@ class RepositoryDao {
       whereArgs: [repositoryId],
       orderBy: 'timestamp ASC',
     );
+    if (rows.isEmpty) return const [];
 
-    final result = <Snapshot>[];
-    for (final row in rows) {
-      final id = row['id'] as String;
-      final fileTree = await _getSnapshotFiles(db, id);
-      final annotation = await _getAnnotationForSnapshot(db, id);
-      result.add(Snapshot.fromMap(
-        row,
-        fileTree: fileTree,
-        annotation: annotation,
-      ));
+    // Batch-load all snapshot_files and annotations in 2 queries instead of 2*N.
+    final fileRows = await db.rawQuery('''
+      SELECT sf.*
+      FROM snapshot_files sf
+      INNER JOIN snapshots s ON s.id = sf.snapshot_id
+      WHERE s.repository_id = ?
+      ORDER BY sf.relative_id ASC
+    ''', [repositoryId]);
+
+    final filesBySnapshot = <String, List<SnapshotFileEntry>>{};
+    for (final fr in fileRows) {
+      final sid = fr['snapshot_id'] as String;
+      filesBySnapshot
+          .putIfAbsent(sid, () => [])
+          .add(SnapshotFileEntry.fromMap(fr));
     }
-    return result;
+
+    final annRows = await db.rawQuery('''
+      SELECT a.*
+      FROM annotations a
+      INNER JOIN snapshots s ON s.id = a.snapshot_id
+      WHERE s.repository_id = ?
+    ''', [repositoryId]);
+
+    final annBySnapshot = <String, SnapshotAnnotation>{};
+    for (final ar in annRows) {
+      final sid = ar['snapshot_id'] as String;
+      annBySnapshot[sid] = SnapshotAnnotation.fromMap(ar);
+    }
+
+    return [
+      for (final row in rows)
+        Snapshot.fromMap(
+          row,
+          fileTree: filesBySnapshot[row['id'] as String] ?? const [],
+          annotation: annBySnapshot[row['id'] as String],
+        ),
+    ];
   }
 
   Future<List<SnapshotFileEntry>> _getSnapshotFiles(
@@ -371,14 +408,24 @@ class RepositoryDao {
     return TrackingTarget.fromMap(rows.first);
   }
 
-  Future<List<TrackingTarget>> getTrackingTargets(String repositoryId) async {
+  Future<List<TrackingTarget>> getTrackingTargets(
+    String repositoryId, {
+    String? branchName,
+  }) async {
     final db = await _dbHelper.database;
-    final rows = await db.query(
-      'tracking_targets',
-      where: 'repository_id = ?',
-      whereArgs: [repositoryId],
-      orderBy: 'created_at ASC',
-    );
+    final rows = branchName == null
+        ? await db.query(
+            'tracking_targets',
+            where: 'repository_id = ?',
+            whereArgs: [repositoryId],
+            orderBy: 'created_at ASC',
+          )
+        : await db.query(
+            'tracking_targets',
+            where: 'repository_id = ? AND (branch_name = ? OR branch_name IS NULL)',
+            whereArgs: [repositoryId, branchName],
+            orderBy: 'created_at ASC',
+          );
     return rows.map(TrackingTarget.fromMap).toList();
   }
 

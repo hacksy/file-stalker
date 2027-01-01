@@ -5,6 +5,7 @@ import 'dart:convert';
 class TrackingTarget {
   final String id;
   final String repositoryId;
+  final String? branchName; // null = active/shared across repo
   final String path;
   final bool isDirectory;
   final List<String> excludePatterns;
@@ -14,6 +15,7 @@ class TrackingTarget {
   const TrackingTarget({
     required this.id,
     required this.repositoryId,
+    this.branchName,
     required this.path,
     required this.isDirectory,
     this.excludePatterns = const [],
@@ -24,6 +26,8 @@ class TrackingTarget {
   TrackingTarget copyWith({
     String? id,
     String? repositoryId,
+    String? branchName,
+    bool clearBranchName = false,
     String? path,
     bool? isDirectory,
     List<String>? excludePatterns,
@@ -33,6 +37,7 @@ class TrackingTarget {
     return TrackingTarget(
       id: id ?? this.id,
       repositoryId: repositoryId ?? this.repositoryId,
+      branchName: clearBranchName ? null : (branchName ?? this.branchName),
       path: path ?? this.path,
       isDirectory: isDirectory ?? this.isDirectory,
       excludePatterns: excludePatterns ?? this.excludePatterns,
@@ -44,6 +49,7 @@ class TrackingTarget {
   Map<String, dynamic> toMap() => {
         'id': id,
         'repository_id': repositoryId,
+        'branch_name': branchName,
         'path': path,
         'is_directory': isDirectory ? 1 : 0,
         'exclude_patterns': jsonEncode(excludePatterns),
@@ -54,6 +60,7 @@ class TrackingTarget {
   Map<String, dynamic> toJson() => {
         'id': id,
         'repositoryId': repositoryId,
+        'branchName': branchName,
         'path': path,
         'isDirectory': isDirectory,
         'excludePatterns': excludePatterns,
@@ -73,6 +80,7 @@ class TrackingTarget {
     return TrackingTarget(
       id: map['id'] as String,
       repositoryId: map['repository_id'] as String,
+      branchName: map['branch_name'] as String?,
       path: map['path'] as String,
       isDirectory: (map['is_directory'] as int) == 1,
       excludePatterns: patterns,

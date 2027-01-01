@@ -61,6 +61,8 @@ class _TrackingScreenState extends State<TrackingScreen> {
       text: (existing?.excludePatterns ?? const []).join(', '),
     );
     var isDir = existing?.isDirectory ?? initialIsDir;
+    String? selectedBranch = existing?.branchName;
+    final branchNames = appState.branches.map((b) => b.name).toList();
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -112,6 +114,31 @@ class _TrackingScreenState extends State<TrackingScreen> {
                   ),
                   value: isDir,
                   onChanged: (v) => setDialogState(() => isDir = v),
+                ),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String?>(
+                  initialValue: selectedBranch != null &&
+                          branchNames.contains(selectedBranch)
+                      ? selectedBranch
+                      : null,
+                  decoration: const InputDecoration(
+                    labelText: 'Target Branch',
+                    helperText:
+                        'Assign different files to different branches (e.g. save → main, config → config)',
+                  ),
+                  items: [
+                    const DropdownMenuItem<String?>(
+                      value: null,
+                      child: Text('Shared / Active Branch'),
+                    ),
+                    ...branchNames.map(
+                      (b) => DropdownMenuItem<String?>(
+                        value: b,
+                        child: Text(b),
+                      ),
+                    ),
+                  ],
+                  onChanged: (v) => setDialogState(() => selectedBranch = v),
                 ),
                 const SizedBox(height: 10),
                 TextField(
@@ -215,12 +242,15 @@ class _TrackingScreenState extends State<TrackingScreen> {
       if (existing == null) {
         await appState.addTrackingTarget(
           path: pathCtrl.text.trim(),
+          branchName: selectedBranch,
           isDirectory: isDir,
           excludePatterns: patterns,
         );
       } else {
         await appState.updateTrackingTarget(
           targetId: existing.id,
+          branchName: selectedBranch,
+          clearBranchName: selectedBranch == null,
           path: pathCtrl.text.trim(),
           isDirectory: isDir,
           excludePatterns: patterns,
@@ -451,6 +481,7 @@ class _TrackingScreenState extends State<TrackingScreen> {
                       ),
                       subtitle: Text(
                         '${t.isDirectory ? "Recursive Folder" : "Single File"} • '
+                        'Branch: ${t.branchName ?? "Shared / Active"} • '
                         'Excludes: ${t.excludePatterns.isEmpty ? "None" : t.excludePatterns.join(", ")}',
                         style: const TextStyle(
                           fontSize: 11,

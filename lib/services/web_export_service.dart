@@ -63,10 +63,9 @@ class WebExportService {
   final PreviewerPluginRegistry _pluginRegistry;
 
   WebExportService({
-    required RepositoryLayout layout,
-    required PreviewerPluginRegistry pluginRegistry,
-  })  : _layout = layout,
-        _pluginRegistry = pluginRegistry;
+    required this._layout,
+    required this._pluginRegistry,
+  });
 
   /// Generates a unique, URL-safe GitHub repository name such as:
   /// - `steam-elden-ring-web`
@@ -357,41 +356,76 @@ Then open **Settings → Pages → Source: GitHub Actions** on GitHub.
     header img { width: 52px; height: 72px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); }
     .controls { display: flex; gap: 10px; margin-left: auto; flex-wrap: wrap; }
     select, input { background: var(--elev); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; font-size: 13px; }
-    main { max-width: 1180px; margin: 0 auto; padding: 24px; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 16px; }
-    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; }
-    .thumb { width: 100%; aspect-ratio: 1 / 1; background: var(--bg); display: flex; align-items: center; justify-content: center; overflow: hidden; }
+    .branch-strip { display: flex; gap: 8px; flex-wrap: wrap; padding: 12px 28px; background: var(--elev); border-bottom: 1px solid var(--border); align-items: center; }
+    .bchip { cursor: pointer; display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px; font-size: 11px; font-weight: 600; border: 1px solid var(--border); background: var(--surface); color: var(--text); }
+    .bchip.active { border-color: var(--accent); background: rgba(91,140,255,.16); }
+    .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+    main { max-width: 1180px; margin: 0 auto; padding: 20px 24px; }
+    .tree { display: flex; flex-direction: column; position: relative; }
+    .tree-row { display: grid; grid-template-columns: var(--graph-w, 120px) 1fr; align-items: stretch; min-height: 92px; }
+    .graph-cell { position: relative; }
+    .graph-cell svg { display: block; width: 100%; height: 100%; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; display: flex; flex-direction: row; gap: 14px; margin: 6px 0; padding: 10px; align-items: center; }
+    .thumb { width: 72px; height: 72px; flex-shrink: 0; border-radius: 8px; background: var(--bg); display: flex; align-items: center; justify-content: center; overflow: hidden; border: 1px solid var(--border); }
     .thumb img { width: 100%; height: 100%; object-fit: contain; }
-    .body { padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+    .body { flex: 1; display: flex; flex-direction: column; gap: 5px; min-width: 0; }
     .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
     .pill { font-size: 10px; font-weight: 600; padding: 3px 7px; border-radius: 6px; border: 1px solid var(--accent); color: var(--accent); background: rgba(91,140,255,.14); }
     .pill.pin { border-color: var(--pending); color: var(--pending); background: rgba(251,191,36,.14); }
+    .pill.head { border-color: var(--clean); color: var(--clean); background: rgba(52,211,153,.14); }
     .pill.tag { border-color: var(--accent2); color: var(--accent2); background: rgba(56,189,248,.12); }
     .meta { font-size: 11px; color: var(--muted); font-family: ui-monospace, monospace; }
-    .dl { display: inline-block; text-decoration: none; font-size: 12px; font-weight: 600; color: var(--text); background: var(--accent); padding: 6px 10px; border-radius: 6px; }
+    .dl { display: inline-block; text-decoration: none; font-size: 11px; font-weight: 600; color: var(--text); background: var(--accent); padding: 4px 9px; border-radius: 6px; }
   </style>
 </head>
 <body>
   <header id="header"></header>
+  <div id="branchStrip" class="branch-strip"></div>
   <main>
-    <div id="grid" class="grid"></div>
+    <div id="tree" class="tree"></div>
   </main>
   <script>
+    const COLORS = ['#5B8CFF', '#34D399', '#FBBF24', '#F472B6', '#A78BFA', '#38BDF8'];
     fetch('data.json').then(r => r.json()).then(data => {
       const header = document.getElementById('header');
-      const grid = document.getElementById('grid');
-      const branches = ['all', ...data.branches.map(b => b.name)];
+      const branchStrip = document.getElementById('branchStrip');
+      const tree = document.getElementById('tree');
+
+      const branchNames = ['main'];
+      for (const b of data.branches) { if (!branchNames.includes(b.name)) branchNames.push(b.name); }
+      for (const s of data.snapshots) { if (!branchNames.includes(s.branch)) branchNames.push(s.branch); }
+      const laneOf = Object.fromEntries(branchNames.map((n, i) => [n, i]));
+      const colorOf = n => COLORS[(laneOf[n] || 0) % COLORS.length];
+      const headBySnap = {};
+      for (const b of data.branches) {
+        (headBySnap[b.headSnapshotId] = headBySnap[b.headSnapshotId] || []).push(b.name);
+      }
+
       let selectedBranch = 'all';
       let query = '';
 
       header.innerHTML =
         (data.game.cover ? '<img src="' + data.game.cover + '" alt="cover" />' : '') +
         '<div><div style="font-size:20px;font-weight:700">' + data.game.name + '</div>' +
-        '<div class="meta">' + data.game.provider + ' • ' + data.game.platform + ' • ' + data.snapshots.length + ' snapshots</div></div>' +
+        '<div class="meta">' + data.game.provider + ' • ' + data.game.platform + ' • ' + data.branches.length + ' branches • ' + data.snapshots.length + ' snapshots</div></div>' +
         '<div class="controls">' +
-        '<select id="branchSel">' + branches.map(b => '<option value="' + b + '">Branch: ' + b + '</option>').join('') + '</select>' +
         '<input id="searchBox" placeholder="Search messages or #tags..." />' +
         '</div>';
+
+      function renderStrip() {
+        const counts = {};
+        for (const s of data.snapshots) counts[s.branch] = (counts[s.branch] || 0) + 1;
+        branchStrip.innerHTML =
+          '<button class="bchip ' + (selectedBranch === 'all' ? 'active' : '') + '" data-b="all">All branches (' + data.snapshots.length + ')</button>' +
+          branchNames.map(n =>
+            '<button class="bchip ' + (selectedBranch === n ? 'active' : '') + '" data-b="' + n + '">' +
+            '<span class="dot" style="background:' + colorOf(n) + '"></span>' +
+            n + ' (' + (counts[n] || 0) + ')</button>'
+          ).join('');
+        branchStrip.querySelectorAll('.bchip').forEach(btn => {
+          btn.onclick = () => { selectedBranch = btn.dataset.b; renderStrip(); render(); };
+        });
+      }
 
       function render() {
         const items = data.snapshots.filter(s => {
@@ -402,27 +436,74 @@ Then open **Settings → Pages → Source: GitHub Actions** on GitHub.
             (s.tags || []).some(t => ('#' + t).toLowerCase().includes(q)) ||
             (s.annotation?.description || '').toLowerCase().includes(q);
         });
-        grid.innerHTML = items.map(s =>
-          '<article class="card">' +
-          '<div class="thumb">' + (s.thumbnail ? '<img src="' + s.thumbnail + '" alt="preview" />' : '<span class="meta">No preview</span>') + '</div>' +
-          '<div class="body">' +
-          '<div class="row">' +
-          '<span class="pill">' + s.branch + '</span>' +
-          (s.isPinned ? '<span class="pill pin">Pinned</span>' : '') +
-          '<span class="meta" style="margin-left:auto">' + s.shortId + '</span>' +
-          '</div>' +
-          '<div style="font-weight:600;font-size:14px">' + (s.message || 'Snapshot') + '</div>' +
-          (s.annotation ? '<div style="font-size:12px;color:#CBD5E1">' + s.annotation.description + '</div>' : '') +
-          (s.tags && s.tags.length ? '<div class="row">' + s.tags.map(t => '<span class="pill tag">#' + t + '</span>').join('') + '</div>' : '') +
-          '<div class="meta">' + new Date(s.timestamp).toLocaleString() + ' • ' + s.fileCount + ' files</div>' +
-          (data.downloadsEnabled && s.downloads && s.downloads.length ?
-            '<div class="row">' + s.downloads.map(d => '<a class="dl" href="' + d.url + '" download>Download ' + d.fileName + '</a>').join('') + '</div>' : '') +
-          '</div></article>'
-        ).join('');
+        const laneW = 24;
+        const graphW = Math.max(60, 28 + branchNames.length * laneW);
+        tree.style.setProperty('--graph-w', graphW + 'px');
+        const rowById = Object.fromEntries(items.map((s, i) => [s.id, i]));
+        const byId = Object.fromEntries(items.map(s => [s.id, s]));
+        const lx = lane => 20 + lane * laneW;
+        const cy = 46;
+
+        tree.innerHTML = items.map((s, idx) => {
+          const lane = laneOf[s.branch] || 0;
+          const col = colorOf(s.branch);
+          const nx = lx(lane);
+          let lines = '';
+
+          // Pass-through vertical lines
+          for (const other of items) {
+            if (!other.parentId) continue;
+            const cr = rowById[other.id];
+            const pr = rowById[other.parentId];
+            if (cr !== undefined && pr !== undefined && cr < idx && pr > idx) {
+              const ox = lx(laneOf[other.branch] || 0);
+              lines += '<line x1="' + ox + '" y1="0" x2="' + ox + '" y2="100" stroke="' + colorOf(other.branch) + '" stroke-width="2" stroke-opacity="0.45"/>';
+            }
+          }
+          // Incoming curves from children above
+          for (const child of items) {
+            if (child.parentId === s.id) {
+              const cx = lx(laneOf[child.branch] || 0);
+              const cc = colorOf(child.branch);
+              lines += (cx === nx)
+                ? '<line x1="' + nx + '" y1="0" x2="' + nx + '" y2="' + cy + '" stroke="' + cc + '" stroke-width="2"/>'
+                : '<path d="M ' + cx + ' 0 C ' + cx + ' 24, ' + nx + ' 22, ' + nx + ' ' + cy + '" fill="none" stroke="' + cc + '" stroke-width="2"/>';
+            }
+          }
+          // Outgoing curve to parent below
+          if (s.parentId && byId[s.parentId]) {
+            const px = lx(laneOf[byId[s.parentId].branch] || 0);
+            lines += (px === nx)
+              ? '<line x1="' + nx + '" y1="' + cy + '" x2="' + nx + '" y2="100" stroke="' + col + '" stroke-width="2"/>'
+              : '<path d="M ' + nx + ' ' + cy + ' C ' + nx + ' 70, ' + px + ' 70, ' + px + ' 100" fill="none" stroke="' + col + '" stroke-width="2"/>';
+          }
+          lines += '<circle cx="' + nx + '" cy="' + cy + '" r="6.5" fill="' + col + '"/>';
+          lines += '<circle cx="' + nx + '" cy="' + cy + '" r="3" fill="#0B0D12"/>';
+
+          const heads = headBySnap[s.id] || [];
+          return '<div class="tree-row">' +
+            '<div class="graph-cell"><svg viewBox="0 0 ' + graphW + ' 92" preserveAspectRatio="none">' + lines + '</svg></div>' +
+            '<article class="card">' +
+            (s.thumbnail ? '<div class="thumb"><img src="' + s.thumbnail + '" alt="preview" /></div>' : '') +
+            '<div class="body">' +
+            '<div class="row">' +
+            '<span class="pill" style="border-color:' + col + ';color:' + col + '">' + s.branch + '</span>' +
+            heads.map(h => '<span class="pill head">HEAD → ' + h + '</span>').join('') +
+            (s.isPinned ? '<span class="pill pin">Pinned</span>' : '') +
+            '<span class="meta" style="margin-left:auto">' + s.shortId + '</span>' +
+            '</div>' +
+            '<div style="font-weight:600;font-size:14px">' + (s.message || 'Snapshot') + '</div>' +
+            (s.annotation ? '<div style="font-size:12px;color:#CBD5E1">' + s.annotation.description + '</div>' : '') +
+            (s.tags && s.tags.length ? '<div class="row">' + s.tags.map(t => '<span class="pill tag">#' + t + '</span>').join('') + '</div>' : '') +
+            '<div class="meta">' + new Date(s.timestamp).toLocaleString() + ' • ' + s.fileCount + ' files</div>' +
+            (data.downloadsEnabled && s.downloads && s.downloads.length ?
+              '<div class="row">' + s.downloads.map(d => '<a class="dl" href="' + d.url + '" download>Download ' + d.fileName + '</a>').join('') + '</div>' : '') +
+            '</div></article></div>';
+        }).join('');
       }
 
-      document.getElementById('branchSel').onchange = e => { selectedBranch = e.target.value; render(); };
       document.getElementById('searchBox').oninput = e => { query = e.target.value; render(); };
+      renderStrip();
       render();
     });
   </script>

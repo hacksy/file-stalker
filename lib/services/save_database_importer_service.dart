@@ -310,7 +310,7 @@ class SaveDatabaseImporterService {
           branch: branchName,
           author: options.author,
           message: msg,
-          tags: [...baseTags, file.saveType].toSet().toList()..sort(),
+          tags: {...baseTags, file.saveType}.toList()..sort(),
           fileTree: [
             SnapshotFileEntry(
               relativeId: normalizedName,

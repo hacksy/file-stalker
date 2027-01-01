@@ -29,7 +29,7 @@ class CommitGraphWidget extends StatelessWidget {
   static const double _laneWidth = 26.0;
   static const double _leftPadding = 20.0;
 
-  static const List<Color> _laneColors = [
+  static const List<Color> laneColors = [
     AppTheme.accentPrimary,
     Color(0xFF34D399),
     Color(0xFFFBBF24),
@@ -76,7 +76,7 @@ class CommitGraphWidget extends StatelessWidget {
       itemBuilder: (context, index) {
         final snap = ordered[index];
         final lane = laneByBranch[snap.branch] ?? 0;
-        final color = _laneColors[lane % _laneColors.length];
+        final color = laneColors[lane % laneColors.length];
         final isSelected = snap.id == selectedSnapshotId;
         final headBranches = headsBySnapshotId[snap.id] ?? const [];
 
@@ -277,8 +277,8 @@ class _GraphRowPainter extends CustomPainter {
         final sLane = laneByBranch[s.branch] ?? 0;
         final x = _laneX(sLane);
         final p = Paint()
-          ..color = CommitGraphWidget._laneColors[
-                  sLane % CommitGraphWidget._laneColors.length]
+          ..color = CommitGraphWidget.laneColors[
+                  sLane % CommitGraphWidget.laneColors.length]
               .withValues(alpha: 0.55)
           ..strokeWidth = 2.0
           ..style = PaintingStyle.stroke;
@@ -292,8 +292,8 @@ class _GraphRowPainter extends CustomPainter {
         final childLane = laneByBranch[s.branch] ?? 0;
         final childX = _laneX(childLane);
         final edgePaint = Paint()
-          ..color = CommitGraphWidget._laneColors[
-              childLane % CommitGraphWidget._laneColors.length]
+          ..color = CommitGraphWidget.laneColors[
+              childLane % CommitGraphWidget.laneColors.length]
           ..strokeWidth = 2.0
           ..style = PaintingStyle.stroke;
 

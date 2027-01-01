@@ -22,6 +22,7 @@ enum TrackedFileStatus {
 class TrackedFile {
   final String id;
   final String repositoryId;
+  final String? branchName; // null = active/shared across repo
   final String originalPath;
   final String relativeId;
   final String fileName;
@@ -33,6 +34,7 @@ class TrackedFile {
   const TrackedFile({
     required this.id,
     required this.repositoryId,
+    this.branchName,
     required this.originalPath,
     required this.relativeId,
     required this.fileName,
@@ -45,6 +47,8 @@ class TrackedFile {
   TrackedFile copyWith({
     String? id,
     String? repositoryId,
+    String? branchName,
+    bool clearBranchName = false,
     String? originalPath,
     String? relativeId,
     String? fileName,
@@ -56,6 +60,7 @@ class TrackedFile {
     return TrackedFile(
       id: id ?? this.id,
       repositoryId: repositoryId ?? this.repositoryId,
+      branchName: clearBranchName ? null : (branchName ?? this.branchName),
       originalPath: originalPath ?? this.originalPath,
       relativeId: relativeId ?? this.relativeId,
       fileName: fileName ?? this.fileName,
@@ -69,6 +74,7 @@ class TrackedFile {
   Map<String, dynamic> toMap() => {
         'id': id,
         'repository_id': repositoryId,
+        'branch_name': branchName,
         'original_path': originalPath,
         'relative_id': relativeId,
         'file_name': fileName,
@@ -81,6 +87,7 @@ class TrackedFile {
   factory TrackedFile.fromMap(Map<String, dynamic> map) => TrackedFile(
         id: map['id'] as String,
         repositoryId: map['repository_id'] as String,
+        branchName: map['branch_name'] as String?,
         originalPath: map['original_path'] as String,
         relativeId: map['relative_id'] as String,
         fileName: map['file_name'] as String,

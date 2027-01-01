@@ -40,7 +40,7 @@ class DatabaseHelper {
     _database = await factory.openDatabase(
       dbPath,
       options: OpenDatabaseOptions(
-        version: 6,
+        version: 7,
         onConfigure: (db) async {
           await db.execute('PRAGMA foreign_keys = ON');
         },
@@ -87,6 +87,7 @@ class DatabaseHelper {
       CREATE TABLE tracked_files (
         id TEXT PRIMARY KEY,
         repository_id TEXT NOT NULL,
+        branch_name TEXT,
         original_path TEXT NOT NULL,
         relative_id TEXT NOT NULL,
         file_name TEXT NOT NULL,
@@ -169,6 +170,7 @@ class DatabaseHelper {
       CREATE TABLE IF NOT EXISTS tracking_targets (
         id TEXT PRIMARY KEY,
         repository_id TEXT NOT NULL,
+        branch_name TEXT,
         path TEXT NOT NULL,
         is_directory INTEGER NOT NULL DEFAULT 0,
         exclude_patterns TEXT NOT NULL DEFAULT '[]',
@@ -246,6 +248,10 @@ class DatabaseHelper {
         'tags',
         "TEXT NOT NULL DEFAULT '[]'",
       );
+    }
+    if (oldVersion < 7) {
+      await _tryAddColumn(db, 'tracked_files', 'branch_name', 'TEXT');
+      await _tryAddColumn(db, 'tracking_targets', 'branch_name', 'TEXT');
     }
   }
 

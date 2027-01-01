@@ -38,10 +38,13 @@ class SnapshotDetailsPanel extends StatelessWidget {
     bool createBranch = false;
 
     if (!isHead) {
+      final existingAtSnap = appState.branches
+          .where((b) => b.headSnapshotId == snapshot.id)
+          .firstOrNull;
       final branchCtrl = TextEditingController(
-        text: 'restore-${snapshot.id.substring(0, 8)}',
+        text: existingAtSnap?.name ?? 'restore-${snapshot.id.substring(0, 8)}',
       );
-      createBranch = true;
+      createBranch = false; // Default OFF to prevent accidental duplicate branches
       final proceed = await showDialog<bool>(
         context: context,
         builder: (ctx) => StatefulBuilder(
@@ -53,15 +56,17 @@ class SnapshotDetailsPanel extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
-                    'This is not the latest snapshot on the current branch.',
+                  Text(
+                    existingAtSnap != null
+                        ? 'Branch "${existingAtSnap.name}" already sits on this snapshot. Restoring will not create a duplicate branch.'
+                        : 'Restoring adds a new restore snapshot on "${repo?.currentBranch ?? "main"}" without losing history.',
                   ),
                   const SizedBox(height: 8),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('Create branching path on restore'),
+                    title: const Text('Fork a new branch instead'),
                     subtitle: const Text(
-                      'Reuses an existing branch if one already sits on this snapshot',
+                      'Only enable if you want a separate parallel branch from this point',
                     ),
                     value: createBranch,
                     onChanged: (v) => setDialogState(() => createBranch = v),

@@ -296,10 +296,12 @@ class VersionEngine {
   // --- Tracking Targets (Files, Recursive Folders & Exclusions) ---
 
   /// Adds a file or recursive directory tracking target with optional
-  /// [excludePatterns], then indexes matching files into `tracked_files`.
+  /// [excludePatterns] and optional [branchName] scoping (when set, this
+  /// target is tracked and snapshotted straight to that branch independently).
   Future<TrackingTarget> addTrackingTarget({
     required String repositoryId,
     required String path,
+    String? branchName,
     bool? isDirectory,
     List<String> excludePatterns = const [],
   }) async {
@@ -314,6 +316,7 @@ class VersionEngine {
       return updateTrackingTarget(
         repositoryId: repositoryId,
         targetId: existing.id,
+        branchName: branchName,
         path: normalized,
         isDirectory: detectedDir,
         excludePatterns: excludePatterns,
@@ -324,6 +327,7 @@ class VersionEngine {
     final target = TrackingTarget(
       id: _uuid.v4(),
       repositoryId: repo.id,
+      branchName: branchName?.trim().isEmpty == true ? null : branchName?.trim(),
       path: normalized,
       isDirectory: detectedDir,
       excludePatterns: excludePatterns
@@ -339,12 +343,14 @@ class VersionEngine {
     return target;
   }
 
-  /// Updates an existing tracking target's path, file/folder mode, or
-  /// exclusion rules and gracefully re-indexes `tracked_files` without
+  /// Updates an existing tracking target's path, branch scope, file/folder mode,
+  /// or exclusion rules and gracefully re-indexes `tracked_files` without
   /// modifying existing snapshot history.
   Future<TrackingTarget> updateTrackingTarget({
     required String repositoryId,
     required String targetId,
+    String? branchName,
+    bool clearBranchName = false,
     String? path,
     bool? isDirectory,
     List<String>? excludePatterns,
@@ -365,6 +371,9 @@ class VersionEngine {
         : existing.excludePatterns;
 
     final updated = existing.copyWith(
+      branchName: branchName?.trim().isEmpty == true ? null : branchName?.trim(),
+      clearBranchName:
+          clearBranchName || (branchName != null && branchName.trim().isEmpty),
       path: nextPath,
       isDirectory: nextIsDir,
       excludePatterns: nextExcludes,
@@ -472,6 +481,8 @@ class VersionEngine {
                     ? TrackedFileStatus.clean
                     : TrackedFileStatus.modified);
             final updated = existing.copyWith(
+              branchName: target.branchName,
+              clearBranchName: target.branchName == null,
               fileSize: stat.size,
               sha256Hash: hash,
               lastModified: stat.modified.toUtc(),
@@ -490,6 +501,7 @@ class VersionEngine {
             final created = TrackedFile(
               id: _uuid.v4(),
               repositoryId: repo.id,
+              branchName: target.branchName,
               originalPath: absPath,
               relativeId: relId,
               fileName: p.basename(absPath),
@@ -536,6 +548,8 @@ class VersionEngine {
                   ? TrackedFileStatus.clean
                   : TrackedFileStatus.modified);
           await _repoDao.upsertTrackedFile(existing.copyWith(
+            branchName: target.branchName,
+            clearBranchName: target.branchName == null,
             fileSize: stat.size,
             sha256Hash: hash,
             lastModified: stat.modified.toUtc(),
@@ -546,6 +560,7 @@ class VersionEngine {
           final created = TrackedFile(
             id: _uuid.v4(),
             repositoryId: repo.id,
+            branchName: target.branchName,
             originalPath: absPath,
             relativeId: relId,
             fileName: fileName,
@@ -592,14 +607,16 @@ class VersionEngine {
     return _repoDao.getTrackedFiles(repo.id);
   }
 
-  /// Creates a new snapshot on the current branch capturing the current state
-  /// of all tracked files.
+  /// Creates a new snapshot on [branchName] (or the repository's current
+  /// branch if omitted), capturing only the tracked files scoped to that
+  /// branch (plus any un-scoped/shared tracked files where `branchName == null`).
   ///
   /// Missing/deleted files are represented as absent from the new snapshot's
   /// file tree.
   Future<Snapshot> createSnapshot({
     required String repositoryId,
     required String author,
+    String? branchName,
     String? message,
     OperationType operationType = OperationType.normalSave,
     String? annotationDescription,
@@ -607,13 +624,17 @@ class VersionEngine {
     Map<String, dynamic>? additionalContext,
   }) async {
     final repo = await _requireRepository(repositoryId);
-    final branch = await _repoDao.getBranch(repo.id, repo.currentBranch);
+    final effectiveBranchName = branchName ?? repo.currentBranch;
+    final branch = await _repoDao.getBranch(repo.id, effectiveBranchName);
     if (branch == null) {
-      throw BranchNotFoundException(repo.currentBranch);
+      throw BranchNotFoundException(effectiveBranchName);
     }
 
     final objectStore = _layout.objectStoreFor(repo.gameReference);
-    final trackedFiles = await _repoDao.getTrackedFiles(repo.id);
+    final trackedFiles = await _repoDao.getTrackedFiles(
+      repo.id,
+      branchName: effectiveBranchName,
+    );
     final now = DateTime.now().toUtc();
 
     final game = await _gameDao.getGameById(repo.gameId);
@@ -1443,14 +1464,26 @@ class VersionEngine {
 
     if (!isHead && (createBranchIfNotHead || (newBranchName?.trim().isNotEmpty ?? false))) {
       final branches = await _repoDao.getBranches(repo.id);
+      final allSnaps = await _repoDao.getSnapshotsForRepository(repo.id);
+
+      // Reuse an existing branch if it already sits on this exact snapshot OR
+      // already holds a restore snapshot pointing directly to this snapshot
+      // (prevents duplicate branches when going back and forth).
       final existingAtSnap = branches
           .where((b) => b.headSnapshotId == targetSnap.id)
           .firstOrNull;
+      final existingRestoreBranchName = existingAtSnap?.name ??
+          allSnaps
+              .where((s) =>
+                  s.annotation?.additionalContext?['restoredFromSnapshotId'] ==
+                      targetSnap.id &&
+                  branches.any((b) => b.name == s.branch))
+              .firstOrNull
+              ?.branch;
 
       String targetBranchName;
-      if (existingAtSnap != null) {
-        // Do not duplicate a branch if one already sits on this exact snapshot.
-        targetBranchName = existingAtSnap.name;
+      if (existingRestoreBranchName != null) {
+        targetBranchName = existingRestoreBranchName;
       } else {
         targetBranchName = (newBranchName?.trim().isNotEmpty ?? false)
             ? newBranchName!.trim()

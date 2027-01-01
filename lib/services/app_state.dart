@@ -405,6 +405,7 @@ class AppState extends ChangeNotifier {
 
   Future<TrackingTarget?> addTrackingTarget({
     required String path,
+    String? branchName,
     bool? isDirectory,
     List<String> excludePatterns = const [],
   }) async {
@@ -412,6 +413,7 @@ class AppState extends ChangeNotifier {
     if (repo == null) return null;
     final target = await versionEngine.addTrackingTarget(
       repositoryId: repo.id,
+      branchName: branchName,
       path: path,
       isDirectory: isDirectory,
       excludePatterns: excludePatterns,
@@ -425,6 +427,8 @@ class AppState extends ChangeNotifier {
 
   Future<TrackingTarget?> updateTrackingTarget({
     required String targetId,
+    String? branchName,
+    bool clearBranchName = false,
     String? path,
     bool? isDirectory,
     List<String>? excludePatterns,
@@ -434,6 +438,8 @@ class AppState extends ChangeNotifier {
     final target = await versionEngine.updateTrackingTarget(
       repositoryId: repo.id,
       targetId: targetId,
+      branchName: branchName,
+      clearBranchName: clearBranchName,
       path: path,
       isDirectory: isDirectory,
       excludePatterns: excludePatterns,
