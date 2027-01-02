@@ -172,11 +172,74 @@ class FileTrackerService implements TrackerService {
     }
 
     final hasChanges = await refreshRepository(repositoryId);
+    final triggersAutoSnapshot = changedPath == null
+        ? targets.isEmpty || targets.any((t) => t.autoSnapshot)
+        : shouldTriggerAutoSnapshot(
+            changedPath: changedPath,
+            targets: targets,
+          );
     if (hasChanges &&
+        triggersAutoSnapshot &&
         autoSnapshotEnabled &&
         !pausedRepositoryIds.contains(repositoryId)) {
       _scheduleAutoSnapshot(repositoryId);
     }
+  }
+
+  /// Determines whether a change to [changedPath] should trigger a new
+  /// automatic snapshot given [targets].
+  ///
+  /// - Exact file target matches take precedence over parent folder targets
+  ///   (so a passive `config.ini` inside an auto-snapshotted folder will NOT
+  ///   trigger snapshots on its own).
+  /// - Files matched only by passive targets (`autoSnapshot == false`) return
+  ///   `false` (they remain tracked and are captured whenever another active
+  ///   target triggers a snapshot or when a manual snapshot is created).
+  static bool shouldTriggerAutoSnapshot({
+    required String changedPath,
+    required List<TrackingTarget> targets,
+  }) {
+    final normChanged = p.normalize(changedPath).toLowerCase();
+
+    // 1. Exact file target match (most specific).
+    for (final target in targets) {
+      if (target.isDirectory) continue;
+      final targetNorm = p.normalize(target.path).toLowerCase();
+      if (normChanged == targetNorm) {
+        if (PatternMatcher.isExcluded(
+          relativePath: p.basename(normChanged),
+          patterns: target.excludePatterns,
+        )) {
+          return false;
+        }
+        return target.autoSnapshot;
+      }
+    }
+
+    // 2. Parent directory target matches (if any active non-excluded folder
+    //    matches, trigger an auto-snapshot).
+    var matchedAnyDir = false;
+    var excludedByDir = false;
+    for (final target in targets) {
+      if (!target.isDirectory) continue;
+      final targetNorm = p.normalize(target.path).toLowerCase();
+      if (!p.isWithin(targetNorm, normChanged)) continue;
+      final relPath = p.relative(normChanged, from: targetNorm);
+      if (PatternMatcher.isExcluded(
+        relativePath: relPath,
+        patterns: target.excludePatterns,
+      )) {
+        excludedByDir = true;
+        continue;
+      }
+      matchedAnyDir = true;
+      if (target.autoSnapshot) return true;
+    }
+
+    if (excludedByDir && !matchedAnyDir) return false;
+    // If no target matched (legacy tracked_file without a TrackingTarget),
+    // preserve the original auto-snapshot behavior.
+    return !matchedAnyDir;
   }
 
   bool _matchesAnyNonExcludedTarget({

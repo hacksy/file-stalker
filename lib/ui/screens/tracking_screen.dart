@@ -10,6 +10,7 @@ import '../../domain/models/tracking_target.dart';
 import '../../services/app_state.dart';
 import '../../services/directory_picker_helper.dart';
 import '../../services/pattern_matcher.dart';
+import '../../services/rom_tracker_helper.dart';
 import '../../services/windows_registry_tracker.dart';
 import '../theme/app_theme.dart';
 
@@ -339,6 +340,318 @@ class _TrackingScreenState extends State<TrackingScreen> {
     }
   }
 
+  Future<void> _addRomSaveFile() async {
+    final files = await FilePicker.pickFiles();
+    if (files.isEmpty || !mounted) return;
+    final path = files.first.path;
+    if (path == null || path.isEmpty) return;
+
+    final kind = RomTrackerHelper.classifyFile(path);
+    final title = RomTrackerHelper.normalizeRomTitle(path);
+    final system = RomTrackerHelper.inferSystem(path);
+    String? selectedBranch = switch (kind) {
+      RomArtifactKind.saveState => 'save-states',
+      RomArtifactKind.config => 'config',
+      _ => null,
+    };
+    final branchNames = appState.branches.map((b) => b.name).toList();
+    if (selectedBranch != null && !branchNames.contains(selectedBranch)) {
+      branchNames.add(selectedBranch);
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Track ROM Save File'),
+          content: SizedBox(
+            width: 460,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    if (system != null)
+                      Chip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text(system),
+                      ),
+                    Chip(
+                      visualDensity: VisualDensity.compact,
+                      label: Text(kind.displayName),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  path,
+                  style: Theme.of(ctx).textTheme.bodySmall,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                if (kind == RomArtifactKind.saveState) ...[
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Note: This looks like a save state rather than a battery/SRAM save.',
+                    style: TextStyle(fontSize: 12, color: AppTheme.statusPending),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String?>(
+                  initialValue: selectedBranch,
+                  decoration: const InputDecoration(
+                    labelText: 'Target Branch (Optional Player / Slot)',
+                  ),
+                  items: [
+                    const DropdownMenuItem<String?>(
+                      value: null,
+                      child: Text('Shared / Active Branch'),
+                    ),
+                    ...branchNames.map(
+                      (b) => DropdownMenuItem<String?>(
+                        value: b,
+                        child: Text(b),
+                      ),
+                    ),
+                  ],
+                  onChanged: (v) => setDialogState(() => selectedBranch = v),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final preset in const [
+                      ('player-1', Icons.person_outline),
+                      ('player-2', Icons.person_outline),
+                      ('player-3', Icons.person_outline),
+                      ('config', Icons.settings_outlined),
+                    ])
+                      ActionChip(
+                        visualDensity: VisualDensity.compact,
+                        avatar: Icon(preset.$2, size: 14),
+                        label: Text(preset.$1),
+                        onPressed: () {
+                          setDialogState(() {
+                            if (!branchNames.contains(preset.$1)) {
+                              branchNames.add(preset.$1);
+                            }
+                            selectedBranch = preset.$1;
+                          });
+                        },
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Track Save File'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (confirmed != true) return;
+    try {
+      await appState.addTrackingTarget(
+        path: path,
+        branchName: selectedBranch,
+        isDirectory: false,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Tracking ROM save: $title')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to track ROM save: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _scanRomFolder() async {
+    final dirPath = await pickDirectoryPath();
+    if (dirPath == null || dirPath.isEmpty || !mounted) return;
+
+    final groups = await RomTrackerHelper.scanDirectory(Directory(dirPath));
+    if (!mounted) return;
+
+    if (groups.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No ROM save files or save states found in folder.'),
+        ),
+      );
+      return;
+    }
+
+    var batteryOnly = true;
+    var separateStateBranch = true;
+    final currentGameName = (appState.selectedGame?.name ?? '').toLowerCase();
+    // Normally a game tracks a single save file: pre-select only a matching title.
+    final selectedTitles = groups
+        .where(
+          (g) =>
+              currentGameName.isNotEmpty &&
+              (g.normalizedTitle.toLowerCase().contains(currentGameName) ||
+                  currentGameName.contains(g.normalizedTitle.toLowerCase())),
+        )
+        .map((g) => g.normalizedTitle)
+        .toSet();
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Scan ROM / Emulator Folder'),
+          content: SizedBox(
+            width: 560,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Detected ${groups.length} game(s) in $dirPath',
+                  style: Theme.of(ctx).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Battery / SRAM saves only'),
+                  subtitle: const Text(
+                    'Skips noisy save states (.state*, .ss*, .st*, .dst, .p2s)',
+                  ),
+                  value: batteryOnly,
+                  onChanged: (v) => setDialogState(() => batteryOnly = v),
+                ),
+                if (!batteryOnly)
+                  SwitchListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Put save states in "save-states" branch'),
+                    subtitle: const Text(
+                      'Keeps battery saves on active branch and states isolated',
+                    ),
+                    value: separateStateBranch,
+                    onChanged: (v) =>
+                        setDialogState(() => separateStateBranch = v),
+                  ),
+                const SizedBox(height: 8),
+                Container(
+                  constraints: const BoxConstraints(maxHeight: 260),
+                  decoration: BoxDecoration(
+                    border: Border.all(
+                      color: Theme.of(ctx).dividerColor.withValues(alpha: 0.4),
+                    ),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: groups.length,
+                    itemBuilder: (_, idx) {
+                      final g = groups[idx];
+                      final sysLabel = g.system != null ? ' • ${g.system}' : '';
+                      return CheckboxListTile(
+                        dense: true,
+                        controlAffinity: ListTileControlAffinity.leading,
+                        value: selectedTitles.contains(g.normalizedTitle),
+                        title: Text(
+                          '${g.normalizedTitle}$sysLabel',
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        subtitle: Text(
+                          '${g.batterySaves.length} save(s), ${g.saveStates.length} state(s)',
+                        ),
+                        onChanged: (checked) {
+                          setDialogState(() {
+                            if (checked == true) {
+                              selectedTitles.add(g.normalizedTitle);
+                            } else {
+                              selectedTitles.remove(g.normalizedTitle);
+                            }
+                          });
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Track Selected'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (confirmed != true || selectedTitles.isEmpty) return;
+
+    var addedCount = 0;
+    try {
+      for (final g in groups) {
+        if (!selectedTitles.contains(g.normalizedTitle)) continue;
+        for (final f in g.batterySaves) {
+          await appState.addTrackingTarget(path: f.path, isDirectory: false);
+          addedCount++;
+        }
+        if (!batteryOnly) {
+          for (final f in g.saveStates) {
+            await appState.addTrackingTarget(
+              path: f.path,
+              branchName: separateStateBranch ? 'save-states' : null,
+              isDirectory: false,
+            );
+            addedCount++;
+          }
+        }
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Added $addedCount ROM save target(s) to tracking.'),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('ROM scan tracking failed: $e')),
+        );
+      }
+    }
+  }
+
   Future<void> _addFolder() async {
     final dirPath = await pickDirectoryPath();
     if (dirPath == null || dirPath.isEmpty) return;
@@ -358,6 +671,7 @@ class _TrackingScreenState extends State<TrackingScreen> {
       text: (existing?.excludePatterns ?? const []).join(', '),
     );
     var isDir = existing?.isDirectory ?? initialIsDir;
+    var autoSnapshot = existing?.autoSnapshot ?? true;
     String? selectedBranch = existing?.branchName;
     final branchNames = appState.branches.map((b) => b.name).toList();
 
@@ -412,6 +726,15 @@ class _TrackingScreenState extends State<TrackingScreen> {
                   value: isDir,
                   onChanged: (v) => setDialogState(() => isDir = v),
                 ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Create snapshot on change'),
+                  subtitle: const Text(
+                    'Off = tracked passively (included in snapshots, no auto-snapshot on change)',
+                  ),
+                  value: autoSnapshot,
+                  onChanged: (v) => setDialogState(() => autoSnapshot = v),
+                ),
                 const SizedBox(height: 8),
                 DropdownButtonFormField<String?>(
                   initialValue: selectedBranch != null &&
@@ -449,11 +772,27 @@ class _TrackingScreenState extends State<TrackingScreen> {
                 ),
                 if (isDir) ...[
                   const SizedBox(height: 10),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: OutlinedButton.icon(
-                      icon: const Icon(Icons.preview_outlined, size: 16),
-                      label: const Text('Dry-Run Preview Rules'),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      OutlinedButton.icon(
+                        icon: const Icon(Icons.videogame_asset_outlined, size: 16),
+                        label: const Text('ROM Save Excludes'),
+                        onPressed: () {
+                          final existingList = excludesCtrl.text
+                              .split(',')
+                              .map((e) => e.trim())
+                              .where((e) => e.isNotEmpty)
+                              .toSet();
+                          existingList
+                              .addAll(RomTrackerHelper.defaultBatterySaveExcludes);
+                          excludesCtrl.text = existingList.join(', ');
+                        },
+                      ),
+                      OutlinedButton.icon(
+                        icon: const Icon(Icons.preview_outlined, size: 16),
+                        label: const Text('Dry-Run Preview Rules'),
                       onPressed: () async {
                         final patterns = excludesCtrl.text
                             .split(',')
@@ -508,6 +847,7 @@ class _TrackingScreenState extends State<TrackingScreen> {
                         );
                       },
                     ),
+                    ],
                   ),
                 ],
               ],
@@ -541,6 +881,7 @@ class _TrackingScreenState extends State<TrackingScreen> {
           path: pathCtrl.text.trim(),
           branchName: selectedBranch,
           isDirectory: isDir,
+          autoSnapshot: autoSnapshot,
           excludePatterns: patterns,
         );
       } else {
@@ -550,6 +891,7 @@ class _TrackingScreenState extends State<TrackingScreen> {
           clearBranchName: selectedBranch == null,
           path: pathCtrl.text.trim(),
           isDirectory: isDir,
+          autoSnapshot: autoSnapshot,
           excludePatterns: patterns,
         );
       }
@@ -730,8 +1072,18 @@ class _TrackingScreenState extends State<TrackingScreen> {
                 icon: const Icon(Icons.tune, size: 18),
                 onSelected: (v) {
                   if (v == 'regedit') _addRegistryKey();
+                  if (v == 'rom_file') _addRomSaveFile();
+                  if (v == 'rom_scan') _scanRomFolder();
                 },
                 itemBuilder: (_) => [
+                  const PopupMenuItem(
+                    value: 'rom_file',
+                    child: Text('Track ROM Save File...'),
+                  ),
+                  const PopupMenuItem(
+                    value: 'rom_scan',
+                    child: Text('Find ROM Save in Folder...'),
+                  ),
                   PopupMenuItem(
                     value: 'regedit',
                     enabled: WindowsRegistryTracker.isSupported,
@@ -796,6 +1148,7 @@ class _TrackingScreenState extends State<TrackingScreen> {
                       ),
                       subtitle: Text(
                         '${t.isDirectory ? "Recursive Folder" : "Single File"} • '
+                        '${t.autoSnapshot ? "Auto-Snapshot" : "Passive (No Auto)"} • '
                         'Branch: ${t.branchName ?? "Shared / Active"} • '
                         'Excludes: ${t.excludePatterns.isEmpty ? "None" : t.excludePatterns.join(", ")}',
                         style: const TextStyle(
@@ -806,6 +1159,22 @@ class _TrackingScreenState extends State<TrackingScreen> {
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
+                          IconButton(
+                            icon: Icon(
+                              t.autoSnapshot ? Icons.bolt : Icons.bolt_outlined,
+                              size: 18,
+                              color: t.autoSnapshot
+                                  ? AppTheme.statusClean
+                                  : AppTheme.textSecondary,
+                            ),
+                            tooltip: t.autoSnapshot
+                                ? 'Auto-snapshot ON (click for passive tracking)'
+                                : 'Passive tracking (click to enable auto-snapshot)',
+                            onPressed: () => appState.updateTrackingTarget(
+                              targetId: t.id,
+                              autoSnapshot: !t.autoSnapshot,
+                            ),
+                          ),
                           IconButton(
                             icon: const Icon(Icons.edit_outlined, size: 18),
                             tooltip: 'Edit Target & Exclusions',

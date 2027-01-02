@@ -303,6 +303,7 @@ class VersionEngine {
     required String path,
     String? branchName,
     bool? isDirectory,
+    bool autoSnapshot = true,
     List<String> excludePatterns = const [],
   }) async {
     final repo = await _requireRepository(repositoryId);
@@ -319,6 +320,7 @@ class VersionEngine {
         branchName: branchName,
         path: normalized,
         isDirectory: detectedDir,
+        autoSnapshot: autoSnapshot,
         excludePatterns: excludePatterns,
       );
     }
@@ -330,6 +332,7 @@ class VersionEngine {
       branchName: branchName?.trim().isEmpty == true ? null : branchName?.trim(),
       path: normalized,
       isDirectory: detectedDir,
+      autoSnapshot: autoSnapshot,
       excludePatterns: excludePatterns
           .map((e) => e.trim())
           .where((e) => e.isNotEmpty)
@@ -353,6 +356,7 @@ class VersionEngine {
     bool clearBranchName = false,
     String? path,
     bool? isDirectory,
+    bool? autoSnapshot,
     List<String>? excludePatterns,
   }) async {
     final repo = await _requireRepository(repositoryId);
@@ -376,6 +380,7 @@ class VersionEngine {
           clearBranchName || (branchName != null && branchName.trim().isEmpty),
       path: nextPath,
       isDirectory: nextIsDir,
+      autoSnapshot: autoSnapshot ?? existing.autoSnapshot,
       excludePatterns: nextExcludes,
       updatedAt: DateTime.now().toUtc(),
     );

@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:file_stalker/domain/models/game.dart';
 import 'package:file_stalker/domain/models/tracked_file.dart';
+import 'package:file_stalker/domain/models/tracking_target.dart';
 import 'package:file_stalker/persistence/database_helper.dart';
 import 'package:file_stalker/persistence/game_dao.dart';
 import 'package:file_stalker/persistence/repository_dao.dart';
@@ -145,5 +146,106 @@ void main() {
 
     tracked = await repoDao.getTrackedFiles(repo.id);
     expect(tracked.first.status, TrackedFileStatus.missing);
+  });
+
+  test('shouldTriggerAutoSnapshot supports active, passive, and excluded modes', () {
+    final now = DateTime.now().toUtc();
+    final targets = [
+      TrackingTarget(
+        id: 't-folder',
+        repositoryId: 'r1',
+        path: '/saves',
+        isDirectory: true,
+        autoSnapshot: true,
+        excludePatterns: const ['*.tmp'],
+        createdAt: now,
+        updatedAt: now,
+      ),
+      TrackingTarget(
+        id: 't-config-passive',
+        repositoryId: 'r1',
+        path: '/saves/config.ini',
+        isDirectory: false,
+        autoSnapshot: false,
+        createdAt: now,
+        updatedAt: now,
+      ),
+      TrackingTarget(
+        id: 't-standalone-passive',
+        repositoryId: 'r1',
+        path: '/other/settings.cfg',
+        isDirectory: false,
+        autoSnapshot: false,
+        createdAt: now,
+        updatedAt: now,
+      ),
+    ];
+
+    // Normal save in active folder -> triggers snapshot
+    expect(
+      FileTrackerService.shouldTriggerAutoSnapshot(
+        changedPath: '/saves/slot1.sav',
+        targets: targets,
+      ),
+      isTrue,
+    );
+    // Passive file override inside active folder -> does NOT trigger snapshot
+    expect(
+      FileTrackerService.shouldTriggerAutoSnapshot(
+        changedPath: '/saves/config.ini',
+        targets: targets,
+      ),
+      isFalse,
+    );
+    // Standalone passive file -> does NOT trigger snapshot
+    expect(
+      FileTrackerService.shouldTriggerAutoSnapshot(
+        changedPath: '/other/settings.cfg',
+        targets: targets,
+      ),
+      isFalse,
+    );
+    // Excluded file in active folder -> does NOT trigger snapshot
+    expect(
+      FileTrackerService.shouldTriggerAutoSnapshot(
+        changedPath: '/saves/temp.tmp',
+        targets: targets,
+      ),
+      isFalse,
+    );
+  });
+
+  test('passive tracking target autoSnapshot=false persists in SQLite', () async {
+    final saveFile = File(p.join(saveDir.path, 'slot1.sav'));
+    final cfgFile = File(p.join(saveDir.path, 'config.ini'));
+    await saveFile.writeAsString('s1');
+    await cfgFile.writeAsString('c1');
+
+    final game = Game(
+      id: 'g3',
+      name: 'Hyrule Warriors 2',
+      provider: GameProviderType.emulator,
+      providerId: 'hw2',
+      createdAt: DateTime.now().toUtc(),
+    );
+    await gameDao.insertGame(game);
+
+    final init = await engine.initializeRepository(
+      game: game,
+      initialFilePaths: [saveFile.path],
+    );
+    final repo = init.repository;
+
+    final target = await engine.addTrackingTarget(
+      repositoryId: repo.id,
+      path: cfgFile.path,
+      isDirectory: false,
+      autoSnapshot: false,
+    );
+    expect(target.autoSnapshot, isFalse);
+
+    final reloaded = await repoDao.getTrackingTargetById(target.id);
+    expect(reloaded, isNotNull);
+    expect(reloaded!.autoSnapshot, isFalse);
   });
 }

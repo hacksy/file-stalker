@@ -536,6 +536,7 @@ class AppState extends ChangeNotifier {
     required String path,
     String? branchName,
     bool? isDirectory,
+    bool autoSnapshot = true,
     List<String> excludePatterns = const [],
   }) async {
     final repo = selectedRepository;
@@ -545,6 +546,7 @@ class AppState extends ChangeNotifier {
       branchName: branchName,
       path: path,
       isDirectory: isDirectory,
+      autoSnapshot: autoSnapshot,
       excludePatterns: excludePatterns,
     );
     await fileTracker.syncWatchesForRepository(repo.id);
@@ -560,6 +562,7 @@ class AppState extends ChangeNotifier {
     bool clearBranchName = false,
     String? path,
     bool? isDirectory,
+    bool? autoSnapshot,
     List<String>? excludePatterns,
   }) async {
     final repo = selectedRepository;
@@ -571,6 +574,7 @@ class AppState extends ChangeNotifier {
       clearBranchName: clearBranchName,
       path: path,
       isDirectory: isDirectory,
+      autoSnapshot: autoSnapshot,
       excludePatterns: excludePatterns,
     );
     await fileTracker.syncWatchesForRepository(repo.id);
